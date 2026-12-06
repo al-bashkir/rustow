@@ -62,7 +62,7 @@ pub enum Walked {
 }
 
 /// Most symlinks that one walk follows, as in the kernel.
-const MAX_SYMLINKS: u32 = 40;
+pub(super) const MAX_SYMLINKS: u32 = 40;
 
 /// Opens a directory only to walk below it: no read permission needed.
 #[cfg(any(target_os = "linux", target_os = "android"))]

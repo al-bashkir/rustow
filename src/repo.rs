@@ -372,8 +372,9 @@ fn marked_ancestor(cwd: &Path) -> Result<Option<PathBuf>> {
     };
     let me = nix::unistd::geteuid().as_raw();
     let present = markers.map(|m| dir.join(m)).filter(|p| p.exists());
-    match present
-        .into_iter()
+    // The directory itself too: it is the repository, also when a marker is a symlink or is gone.
+    match std::iter::once(dir.to_path_buf())
+        .chain(present)
         .find_map(|p| crate::fsops::trust_cache(&p, me).err())
     {
         Some(why) => Err(Error::Usage(format!(
