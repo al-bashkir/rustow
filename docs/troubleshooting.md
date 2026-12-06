@@ -116,7 +116,7 @@ Run rustow as yourself, not with `sudo`. rustow asks sudo for each system file t
 - "not OpenPGP data (empty, damaged or another format)": the `.gpg` file is not OpenPGP. It can be an age file with the wrong suffix.
 - "not public-key encrypted OpenPGP data (no recipient key ids)": the file has no recipient. rustow decrypts only data encrypted to public keys.
 - "gpg gave no status output; the gpg run failed": gpg did not start or stopped early. Run `rustow doctor` and check the GnuPG home.
-- Wrong home: set `[encryption.gpg] homedir` or `$GNUPGHOME`. You must own it. Others must not write to it.
+- Wrong home: set `[encryption.gpg] homedir` or `$GNUPGHOME`. You must own it. Others must not write to it or to a directory above it.
 
 ## State file refused
 
