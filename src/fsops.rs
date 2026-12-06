@@ -1130,6 +1130,16 @@ mod tests {
     }
 
     #[test]
+    fn a_new_directory_counts_as_made_only_when_it_is_empty_and_ours() {
+        let (_t, d) = tmp();
+        let dir = open(&d);
+        let (made, _) = dir.mkdir(name("a"), 0o755, geteuid().as_raw()).unwrap();
+        assert!(made.just_made().unwrap());
+        fs::write(d.join("a/f"), "x").unwrap();
+        assert!(!made.just_made().unwrap(), "an entry in it");
+    }
+
+    #[test]
     fn mkdir_refuses_a_file_in_its_place() {
         let (_t, d) = tmp();
         fs::write(d.join("f"), "x").unwrap();
