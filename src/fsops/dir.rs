@@ -472,8 +472,27 @@ impl Dir {
         }
         let what = || format!("create directory {}", path.display());
         let dir = sys(self.child(name, OFlag::O_RDONLY)).ctx(what)?;
+        // Linux cannot make and open a directory in one call: refuse what
+        // another user renamed onto the name in between.
+        if !dir.just_made()? {
+            return Err(changed(&path));
+        }
         sys(fchmod(&dir.fd, bits)).ctx(what)?;
         Ok((dir, true))
+    }
+
+    /// True when this is what `mkdirat` just made: an empty directory of the
+    /// effective user (not `me`: in the helper, root makes it). Not `check_dir`:
+    /// a new directory inherits the default ACL of its parent.
+    pub(super) fn just_made(&self) -> Result<bool> {
+        let st = sys(fstat(&self.fd)).ctx(|| format!("inspect {}", self.path.display()))?;
+        let entries = rustix::fs::Dir::read_from(&self.fd)
+            .map_err(io::Error::from)
+            .ctx(|| format!("read {}", self.path.display()))?;
+        let empty = entries
+            .into_iter()
+            .all(|e| e.is_ok_and(|e| matches!(e.file_name().to_bytes(), b"." | b"..")));
+        Ok(empty && st.st_uid == nix::unistd::geteuid().as_raw())
     }
 
     /// `mkdirat`; false when `name` exists already.
