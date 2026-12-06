@@ -622,6 +622,28 @@ fn an_ignore_file_that_others_can_change_orphans_no_system_file() {
     assert!(fx.root_path("etc/app.conf").exists(), "{out:?}");
 }
 
+/// A system source deleted from a directory that another user can write
+/// must not make `undeploy orphaned` remove the system file.
+#[test]
+fn a_source_directory_that_others_can_change_orphans_no_system_file() {
+    use std::os::unix::fs::PermissionsExt;
+    let fx = Fixture::new();
+    fx.write("rustowroot/etc/app.conf.tmpl", "x\n");
+    fx.ok(&["apply"]);
+    let dir = fx.repo.join("rustowroot/etc");
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o777)).unwrap();
+    fs::remove_file(dir.join("app.conf.tmpl")).unwrap();
+
+    let out = fx.run(&["undeploy", "orphaned"]);
+    assert_eq!(out.code, 3, "{out:?}");
+    assert!(
+        out.stdout
+            .contains("another user can change what rustow removes as root"),
+        "{out:?}"
+    );
+    assert!(fx.root_path("etc/app.conf").exists(), "{out:?}");
+}
+
 /// A symlinked rustow.toml is checked at the file that it names.
 #[test]
 fn a_symlinked_configuration_is_checked_at_its_target() {
