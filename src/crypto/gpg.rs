@@ -405,7 +405,9 @@ fn encryption_ids(colons: &str) -> Vec<String> {
 }
 
 /// A GPG home must be an existing directory of the current user that
-/// others cannot write, outside the repository and cache.
+/// others cannot write, outside the repository and cache. rustow passes this
+/// path to each gpg run of a command: no other user may rename a directory
+/// above it, so the directories above it must pass the trust rule.
 pub fn check_homedir(home: &Path, forbidden: &[&Path]) -> Result<(), String> {
     let shown = home.display();
     let meta = std::fs::metadata(home).map_err(|e| format!("GPG home {shown}: {e}"))?;
@@ -415,11 +417,13 @@ pub fn check_homedir(home: &Path, forbidden: &[&Path]) -> Result<(), String> {
             "GPG home {shown} is inside the repository or cache; keep keyrings outside"
         ));
     }
-    if !meta.is_dir() || meta.uid() != nix::unistd::geteuid().as_raw() || meta.permissions().mode() & 0o022 != 0 {
+    let me = nix::unistd::geteuid().as_raw();
+    if !meta.is_dir() || meta.uid() != me || meta.permissions().mode() & 0o022 != 0 {
         return Err(format!(
             "GPG home {shown} must be your own directory, not writable by others (chmod 700)"
         ));
     }
+    crate::fsops::trust_cache(home, me).map_err(|why| format!("GPG home {shown}: {why}"))?;
     Ok(())
 }
 
@@ -634,5 +638,27 @@ mod tests {
             .collect::<Vec<_>>()
             .join(" ");
         assert!(joined.contains("--pinentry-mode ask"), "{joined}");
+    }
+
+    /// Another user who can rename entries above the home could swap it
+    /// between two gpg runs of one command.
+    #[test]
+    fn a_gpg_home_below_a_directory_that_others_can_write_is_refused() {
+        let t = tempfile::tempdir().unwrap();
+        let base = t.path().canonicalize().unwrap();
+        let mode = |p: &Path, m| std::fs::set_permissions(p, std::fs::Permissions::from_mode(m)).unwrap();
+        for dir in ["open", "open/gh", "private"] {
+            std::fs::create_dir(base.join(dir)).unwrap();
+        }
+        mode(&base.join("open"), 0o777);
+        mode(&base.join("open/gh"), 0o700);
+        mode(&base.join("private"), 0o700);
+        std::os::unix::fs::symlink(base.join("private"), base.join("open/link")).unwrap();
+        let why = format!("{} is writable by others", base.join("open").display());
+        for home in ["open/gh", "open/link"] {
+            let e = check_homedir(&base.join(home), &[]).unwrap_err();
+            assert!(e.contains(&why), "{home}: {e}");
+        }
+        assert!(check_homedir(&base.join("private"), &[]).is_ok());
     }
 }
