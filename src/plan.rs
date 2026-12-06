@@ -201,16 +201,24 @@ fn decide_hidden(desired: &Desired, recorded: Recorded) -> Decision {
     }
 }
 
-/// A metadata fix changes the owner and mode of the inode that is there.
-/// Another user who owns it can hold it open and write it after the fix,
-/// so a file that neither root nor `me` owns gets a new inode (`Update`).
-fn not_in_place(decision: Decision, observed: &Observed, me: u32) -> Decision {
-    match (decision, observed) {
-        (Decision::FixMetadata, Observed::File { uid, .. } | Observed::Unreadable { uid, .. })
-            if *uid != 0 && *uid != me =>
-        {
-            Decision::Update
-        }
+/// True when a user other than root, `me` and the owner that `desired`
+/// sets owns the regular file at the destination: its owner, group and mode
+/// are that user's choice, and that user can hold it open.
+fn others_file(observed: &Observed, desired: &Desired, me: u32) -> bool {
+    let set = match desired {
+        Desired::File { meta, .. } => meta.uid,
+        Desired::Symlink(_) => None,
+    };
+    matches!(observed, Observed::File { uid, .. } | Observed::Unreadable { uid, .. }
+        if *uid != 0 && *uid != me && set != Some(*uid))
+}
+
+/// A metadata fix or an adoption keeps the inode that is there. Another
+/// user who owns it can hold it open and write it afterwards, so a file of
+/// `others_file` gets a new inode (`Update`), and rustow never records it.
+fn not_in_place(decision: Decision, others: bool) -> Decision {
+    match decision {
+        Decision::FixMetadata | Decision::Adopt if others => Decision::Update,
         _ => decision,
     }
 }
@@ -1017,13 +1025,17 @@ fn inspect_dest(
     Ok(observe_dest(path, missing_dirs))
 }
 
-/// Mode for a regular-file destination: keep the existing mode unless one is set.
+/// Mode for a regular-file destination: keep the existing mode unless one is
+/// set, or `others` own the file (it gets the mode of a new file).
 /// Owner and group for a rewritten regular file: explicit metadata wins;
 /// otherwise an existing file keeps its owner and group (a root-run update
-/// of /etc/app.conf must not turn root:app into root:root).
-fn kept_owner(observed: &Observed, desired: &Desired) -> (Option<u32>, Option<u32>) {
+/// of /etc/app.conf must not turn root:app into root:root), unless `others`
+/// own it: then the new file belongs to the writer.
+fn kept_owner(observed: &Observed, desired: &Desired, others: bool) -> (Option<u32>, Option<u32>) {
     match (observed, desired) {
-        (Observed::File { uid, gid, .. } | Observed::Unreadable { uid, gid, .. }, Desired::File { meta, .. }) => {
+        (Observed::File { uid, gid, .. } | Observed::Unreadable { uid, gid, .. }, Desired::File { meta, .. })
+            if !others =>
+        {
             (meta.uid.or(Some(*uid)), meta.gid.or(Some(*gid)))
         }
         (_, Desired::File { meta, .. }) => (meta.uid, meta.gid),
@@ -1031,10 +1043,10 @@ fn kept_owner(observed: &Observed, desired: &Desired) -> (Option<u32>, Option<u3
     }
 }
 
-fn file_mode_for(observed: &Observed, want: &Want) -> u32 {
+fn file_mode_for(observed: &Observed, want: &Want, others: bool) -> u32 {
     match (observed, &want.desired) {
         (Observed::File { mode, .. } | Observed::Unreadable { mode, .. }, Desired::File { meta, .. })
-            if meta.mode.is_none() =>
+            if meta.mode.is_none() && !others =>
         {
             *mode
         }
@@ -1075,25 +1087,27 @@ fn deploy_step(
     want: Want,
     observed: Observed,
 ) -> Result<Step> {
+    let others = others_file(&observed, &want.desired, geteuid().as_raw());
     let decision = match decide(&want.desired, &observed, recorded(record)) {
         // The same link in another spelling (an absolute path to the source):
         // rewrite it in rustow's form; it already points where rustow would.
         Decision::Conflict(Conflict::Unmanaged | Conflict::Modified) if same_link(&path, &observed, &want.desired) => {
             Decision::Update
         }
-        decision => not_in_place(decision, &observed, geteuid().as_raw()),
+        decision => not_in_place(decision, others),
     };
     let expect = expected(&observed, record);
     let detail = broken_link_detail(&path, &observed, decision).or_else(|| expect.as_ref().map(|_| COMPARED.into()));
-    let file_mode = file_mode_for(&observed, &want);
-    let file_owner = kept_owner(&observed, &want.desired);
+    let file_mode = file_mode_for(&observed, &want, others);
+    let file_owner = kept_owner(&observed, &want.desired, others);
     let (unwritable, sudo) = needs_sudo(
         source.scope,
         decision,
         unwritable(&path, &missing_dirs, decision)
             .or_else(|| home_owner_error(source.scope, decision, &path, file_owner)),
         file_owner,
-        matches!(observed, Observed::Unreadable { .. } | Observed::Hidden),
+        // In a sticky directory only root or the owner may replace another user's file.
+        matches!(observed, Observed::Unreadable { .. } | Observed::Hidden) || others,
     );
     // A copy writes its cache entry only while the recorded link uses it:
     // an edit made through that link is then a conflict, not lost.
@@ -1901,6 +1915,9 @@ mod tests {
 
     #[test]
     fn rewritten_copies_keep_owner_unless_set_explicitly() {
+        let me = 1000;
+        let owner = |o: &Observed, d: &Desired| kept_owner(o, d, others_file(o, d, me));
+        let mode = |o: &Observed, w: &Want| file_mode_for(o, w, others_file(o, &w.desired, me));
         let existing = Observed::File {
             hash: h("old"),
             mode: 0o640,
@@ -1909,7 +1926,7 @@ mod tests {
         };
         let plain = want_file("new");
         assert_eq!(
-            kept_owner(&existing, &plain),
+            owner(&existing, &plain),
             (Some(0), Some(1000)),
             "an update keeps root:group"
         );
@@ -1921,13 +1938,60 @@ mod tests {
                 gid: None,
             },
         };
-        assert_eq!(kept_owner(&existing, &explicit), (Some(5), Some(1000)));
+        assert_eq!(owner(&existing, &explicit), (Some(5), Some(1000)));
         assert_eq!(
-            kept_owner(&Observed::Missing, &plain),
+            owner(&Observed::Missing, &plain),
             (None, None),
             "new files belong to the runner"
         );
-        assert_eq!(kept_owner(&existing, &want_link("t")), (None, None));
+        assert_eq!(owner(&existing, &want_link("t")), (None, None));
+        let others = Observed::File {
+            hash: h("old"),
+            mode: 0o660,
+            uid: 4242,
+            gid: 4242,
+        };
+        assert_eq!(
+            owner(&others, &plain),
+            (None, None),
+            "another user's file gives no owner or group"
+        );
+        let root_owner = Desired::File {
+            hash: h("new"),
+            meta: FileMeta {
+                mode: None,
+                uid: Some(0),
+                gid: None,
+            },
+        };
+        assert_eq!(owner(&others, &root_owner), (Some(0), None));
+        let mut kept = want_with(plain.clone());
+        assert_eq!(mode(&others, &kept), 0o644, "not the mode of another user's file");
+        assert_eq!(mode(&existing, &kept), 0o640, "a root file keeps its mode");
+        kept.file_mode = 0o600;
+        assert_eq!(mode(&others, &kept), 0o600);
+    }
+
+    fn want_with(desired: Desired) -> Want {
+        Want {
+            desired,
+            content: None,
+            file_mode: 0o644,
+            cache: None,
+            record: Record {
+                source: RelPath::parse("a").unwrap(),
+                scope: Scope::Root,
+                mode: String::new(),
+                backend: None,
+                source_hash: h("a"),
+                applied_hash: None,
+                render_id: None,
+                link_target: None,
+                cache_path: None,
+                meta: None,
+                folded_dir: false,
+            },
+        }
     }
 
     /// Another user who owns the file can hold it open: a metadata change
@@ -1941,16 +2005,32 @@ mod tests {
             uid,
             gid: uid,
         };
-        assert_eq!(not_in_place(FixMetadata, &owned(4242), me), Update);
+        let step = |d, o: &Observed| not_in_place(d, others_file(o, &want_file("a"), me));
+        assert_eq!(step(FixMetadata, &owned(4242)), Update);
         let unreadable = Observed::Unreadable {
             mode: 0o600,
             uid: 4242,
             gid: 4242,
         };
-        assert_eq!(not_in_place(FixMetadata, &unreadable, me), Update);
-        assert_eq!(not_in_place(FixMetadata, &owned(me), me), FixMetadata);
-        assert_eq!(not_in_place(FixMetadata, &owned(0), me), FixMetadata, "root's own file");
-        assert_eq!(not_in_place(Adopt, &owned(4242), me), Adopt);
+        assert_eq!(step(FixMetadata, &unreadable), Update);
+        assert_eq!(step(FixMetadata, &owned(me)), FixMetadata);
+        assert_eq!(step(FixMetadata, &owned(0)), FixMetadata, "root's own file");
+        assert_eq!(step(Adopt, &owned(4242)), Update, "never adopt it");
+        assert_eq!(step(Adopt, &owned(me)), Adopt);
+        assert_eq!(step(Adopt, &owned(0)), Adopt);
+        let configured = Desired::File {
+            hash: h("a"),
+            meta: FileMeta {
+                mode: None,
+                uid: Some(4242),
+                gid: None,
+            },
+        };
+        assert!(!others_file(&owned(4242), &configured, me), "the configured owner");
+        assert!(others_file(&owned(4243), &configured, me));
+        assert!(!others_file(&Observed::Missing, &want_file("a"), me));
+        assert!(!others_file(&Observed::Hidden, &want_file("a"), me));
+        assert!(!others_file(&link("t"), &want_file("a"), me));
     }
 
     #[test]

@@ -49,7 +49,7 @@ A registration whose file no longer exists gives a warning, for example "warning
 ## Copy rules
 
 - A new copy keeps the source file mode.
-- An update keeps the mode, owner and group of the destination (template metadata can set them explicitly).
+- An update keeps the mode, owner and group of the destination (template metadata can set them explicitly), unless another user owns it (not root, not you, not the configured owner): then the file gets the metadata of a new file.
 - A copy from an encrypted source gets 0600.
 - rustow writes a temporary file in the same directory (mode 0600), sets owner and mode, calls `fsync`, then renames it. It never follows a symlink at the destination.
 - The plan keeps only the hash and the length of the source. rustow reads the source again when it writes the copy, a little at a time, so a large file needs little memory. When the source changed after the plan, the item fails with "content changed while rustow was running; left unchanged", and the destination stays as it was. Run the command again.
