@@ -256,9 +256,11 @@ pub fn ensure_private_dir(dir: &Path) -> Result<()> {
 fn private_dir(dir: &Path) -> Result<Dir> {
     let (parent, name) = split(dir)?;
     let me = geteuid().as_raw();
-    // rustow later uses the path again: no other user may rename a directory above it.
-    trust_cache(parent, me).map_err(|why| Error::Failed(format!("private directory {}: {why}", dir.display())))?;
     let base = (parent.ancestors().find(|a| fs::symlink_metadata(a).is_ok())).unwrap_or(parent);
+    // rustow later uses the path again: no other user may rename a directory above it.
+    // Check the directory that is opened below, not a second lookup of it. Each level
+    // below it is a `Dir::private`, which needs the current user as owner.
+    trust_cache(base, me).map_err(|why| Error::Failed(format!("private directory {}: {why}", dir.display())))?;
     let mut cur = open_ready(base, me)?;
     for part in parent.strip_prefix(base).unwrap_or(Path::new("")).components() {
         cur = cur.private(part.as_os_str(), me)?;
