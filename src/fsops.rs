@@ -570,31 +570,50 @@ fn real_path(path: &Path, owner: u32, budget: &mut u32) -> std::result::Result<P
         }
         Some(Component::Normal(name)) => {
             let up = up_of(budget)?;
-            let here = up.join(name);
-            let meta = fs::symlink_metadata(&here).map_err(|e| format!("{}: {e}", here.display()))?;
-            if meta.is_symlink() {
-                *budget = budget
-                    .checked_sub(1)
-                    .ok_or_else(|| format!("{}: too many symlinks", here.display()))?;
-                trusted_chain(&up, owner)?;
-                let link = Owned {
-                    path: here.clone(),
-                    uid: meta.uid(),
-                    gid: meta.gid(),
-                    mode: 0,
-                    acl: Ok(false),
-                };
-                check_dir(&link, owner, private_gid_of(owner))?;
-                let text = fs::read_link(&here).map_err(|e| format!("{}: {e}", here.display()))?;
-                real_path(&up.join(text), owner, budget)?
-            } else {
-                here
-            }
+            real_child(&up, name, owner, budget)?
         }
         _ => return Err(format!("{} is not an absolute path", path.display())),
     };
     REAL.with_borrow_mut(|r| r.insert(key, real.clone()));
     Ok(real)
+}
+
+/// The real path of `name` in the real directory `up`: the name itself, or
+/// the real path that it links to.
+fn real_child(up: &Path, name: &OsStr, owner: u32, budget: &mut u32) -> std::result::Result<PathBuf, String> {
+    let here = up.join(name);
+    let meta = fs::symlink_metadata(&here).map_err(|e| format!("{}: {e}", here.display()))?;
+    if meta.is_symlink() {
+        follow_link(up, &here, &meta, owner, budget)
+    } else {
+        Ok(here)
+    }
+}
+
+/// The real path of the symlink `here` (`meta`) in the real directory `up`,
+/// after the rule of `Dir::follow` for the link and its directory (see
+/// `real_path`).
+fn follow_link(
+    up: &Path,
+    here: &Path,
+    meta: &fs::Metadata,
+    owner: u32,
+    budget: &mut u32,
+) -> std::result::Result<PathBuf, String> {
+    *budget = budget
+        .checked_sub(1)
+        .ok_or_else(|| format!("{}: too many symlinks", here.display()))?;
+    trusted_chain(up, owner)?;
+    let link = Owned {
+        path: here.to_path_buf(),
+        uid: meta.uid(),
+        gid: meta.gid(),
+        mode: 0,
+        acl: Ok(false),
+    };
+    check_dir(&link, owner, private_gid_of(owner))?;
+    let text = fs::read_link(here).map_err(|e| format!("{}: {e}", here.display()))?;
+    real_path(&up.join(text), owner, budget)
 }
 
 /// Owner of the deepest existing directory at or above `dir`.

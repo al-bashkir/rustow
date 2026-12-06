@@ -304,12 +304,7 @@ impl Contents<'_> {
         self.walked.insert(dir.clone());
         let me = geteuid().as_raw();
         for (path, is_dir, utf8) in entries_below(ctx, dir)? {
-            // A link to each file would check it; the fold links to all of them.
-            // A name that is not UTF-8 has only a lossy path, which can be
-            // missing or name another entry: no fold may expose it.
-            let refused = !utf8
-                || ctx.ignore.is_reserved(&path, is_dir)
-                || fsops::trust_cache(&ctx.root.join(path.as_path()), me).is_err();
+            let refused = refuses(ctx, &path, is_dir, utf8, me);
             let exposed = |allowed: &BTreeSet<&RelPath>| refused || !is_dir && !allowed.contains(&path);
             if exposed(&self.linked) {
                 add_up(&mut self.not_linked, Some(path.clone()));
@@ -323,6 +318,14 @@ impl Contents<'_> {
         }
         Ok(())
     }
+}
+
+/// Whether no fold may hold the entry `path`: it is reserved, or `me` may
+/// not trust it. A link to each file would check it; the fold links to all
+/// of them. A name that is not UTF-8 has only a lossy path, which can be
+/// missing or name another entry, so it is always refused.
+fn refuses(ctx: &Context, path: &RelPath, is_dir: bool, utf8: bool, me: u32) -> bool {
+    !utf8 || ctx.ignore.is_reserved(path, is_dir) || fsops::trust_cache(&ctx.root.join(path.as_path()), me).is_err()
 }
 
 /// Repository-relative paths of all entries below `dir` (symlinks and
