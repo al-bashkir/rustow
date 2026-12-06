@@ -857,9 +857,15 @@ pub fn untrusted_source(ctx: &Context, source: &Source) -> Option<String> {
     if source.scope != Scope::Root {
         return None;
     }
-    let path = ctx.root.join(source.path.as_path());
-    let why = untrusted_config(ctx).or_else(|| fsops::trust_cache(&path, geteuid().as_raw()).err())?;
+    let why = untrusted_system(ctx, &source.path)?;
     Some(format!("{why}; another user can change what rustow installs as root"))
+}
+
+/// Why another user can choose what rustow does as root with the system
+/// source `path`: `untrusted_config`, or the trust rule on `path`. A source
+/// that is gone is checked at its deepest existing directory.
+fn untrusted_system(ctx: &Context, path: &RelPath) -> Option<String> {
+    untrusted_config(ctx).or_else(|| fsops::trust_cache(&ctx.root.join(path.as_path()), geteuid().as_raw()).err())
 }
 
 /// The directory a destination is written into: its parent, or the
@@ -1559,9 +1565,11 @@ fn other_target(dest: &Path, record: &Record) -> Skipped {
 
 /// The removal of the recorded destination `dest` (`rel` below its target
 /// root). An error while rustow looks at it fails this item only. A system
-/// file stays while `untrusted_config` fails: the configuration chose it.
+/// file stays while `untrusted_system` fails: another user chose it.
 fn removal(ctx: &Context, dest: &Path, record: &Record, rel: &Path, created: &BTreeSet<PathBuf>) -> Removal {
-    let untrusted = (record.scope == Scope::Root).then(|| untrusted_config(ctx)).flatten();
+    let untrusted = (record.scope == Scope::Root)
+        .then(|| untrusted_system(ctx, &record.source))
+        .flatten();
     let (path, verdict) = match (untrusted, observe_recorded(ctx, record, dest, rel)) {
         (Some(why), _) => (
             dest.to_path_buf(),
