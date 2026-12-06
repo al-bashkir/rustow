@@ -207,8 +207,8 @@ fn add_up(dirs: &mut BTreeSet<RelPath>, dir: Option<RelPath>) {
 pub fn strays(ctx: &Context, sources: &HashSet<&RelPath>, dir: &RelPath) -> Result<Vec<RelPath>> {
     Ok(entries_below(ctx, dir)?
         .into_iter()
-        .filter(|(f, is_dir)| !is_dir && !sources.contains(f))
-        .map(|(f, _)| f)
+        .filter(|(f, is_dir, utf8)| !is_dir && (!utf8 || !sources.contains(f)))
+        .map(|(f, _, _)| f)
         .collect())
 }
 
@@ -303,9 +303,12 @@ impl Contents<'_> {
     fn walk(&mut self, ctx: &Context, dir: &RelPath) -> Result<()> {
         self.walked.insert(dir.clone());
         let me = geteuid().as_raw();
-        for (path, is_dir) in entries_below(ctx, dir)? {
+        for (path, is_dir, utf8) in entries_below(ctx, dir)? {
             // A link to each file would check it; the fold links to all of them.
-            let refused = ctx.ignore.is_reserved(&path, is_dir)
+            // A name that is not UTF-8 has only a lossy path, which can be
+            // missing or name another entry: no fold may expose it.
+            let refused = !utf8
+                || ctx.ignore.is_reserved(&path, is_dir)
                 || fsops::trust_cache(&ctx.root.join(path.as_path()), me).is_err();
             let exposed = |allowed: &BTreeSet<&RelPath>| refused || !is_dir && !allowed.contains(&path);
             if exposed(&self.linked) {
@@ -324,9 +327,10 @@ impl Contents<'_> {
 
 /// Repository-relative paths of all entries below `dir` (symlinks and
 /// special files included) and whether each is a directory, without
-/// following links. A path that cannot be read counts as a file that is
-/// not a source: no fold covers it, and no unfold hides it.
-fn entries_below(ctx: &Context, dir: &RelPath) -> Result<Vec<(RelPath, bool)>> {
+/// following links, and whether its name is UTF-8 (else the path is lossy).
+/// A path that cannot be read counts as a file that is not a source: no
+/// fold covers it, and no unfold hides it.
+fn entries_below(ctx: &Context, dir: &RelPath) -> Result<Vec<(RelPath, bool, bool)>> {
     let top = ctx.root.join(dir.as_path());
     let mut out = Vec::new();
     for entry in walkdir::WalkDir::new(&top)
@@ -338,8 +342,8 @@ fn entries_below(ctx: &Context, dir: &RelPath) -> Result<Vec<(RelPath, bool)>> {
             Ok(e) => (e.path(), e.file_type().is_dir()),
             Err(e) => (e.path().unwrap_or(&top), false),
         };
-        // A name that is not UTF-8 is never a source.
-        out.push((crate::source::repo_relative(&ctx.root, path)?.0, is_dir));
+        let (rel, utf8) = crate::source::repo_relative(&ctx.root, path)?;
+        out.push((rel, is_dir, utf8));
     }
     Ok(out)
 }
