@@ -235,3 +235,38 @@ fn a_recorded_fold_with_an_entry_that_others_can_write_is_a_conflict() {
     let why = format!("{} is writable by others", conf.display());
     assert!(out.stdout.contains(&why), "{out:?}");
 }
+
+/// A name that is not UTF-8 has no exact path in the plan, so no fold may
+/// cover it, also when it is an empty directory that others can write. A
+/// recorded fold stops too, and the directory is not a stray.
+#[test]
+fn a_directory_whose_name_is_not_utf8_does_not_fold() {
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::PermissionsExt;
+    let fx = Fixture::new();
+    fx.write("rustow.toml", "version = 1\n");
+    fx.write(".config/app/conf", "c\n");
+    fx.write(".config/other/conf", "c\n");
+    let bad = std::ffi::OsStr::from_bytes(b"\xff");
+    let make = |app: &str| {
+        let dir = fx.repo.join(app).join(bad);
+        fs::create_dir(&dir).map(|()| fs::set_permissions(&dir, fs::Permissions::from_mode(0o777)).unwrap())
+    };
+    // A recorded fold first.
+    fx.ok(&["apply", ".config/other"]);
+    assert!(is_symlink(&fx.home_path(".config/other")));
+    if let Err(e) = make(".config/other") {
+        // APFS (macOS) refuses such names.
+        assert_eq!(e.raw_os_error(), Some(nix::libc::EILSEQ), "{e}");
+        eprintln!("SKIP: the file system refuses names that are not UTF-8");
+        return;
+    }
+    let recorded = fx.run(&["apply", ".config/other"]);
+    assert!(is_dir(&fx.home_path(".config/other")), "unfolded: {recorded:?}");
+    assert!(is_symlink(&fx.home_path(".config/other/conf")), "{recorded:?}");
+
+    make(".config/app").unwrap();
+    let out = fx.run(&["apply", ".config/app"]);
+    assert!(is_dir(&fx.home_path(".config/app")), "no folded link: {out:?}");
+    assert!(is_symlink(&fx.home_path(".config/app/conf")), "{out:?}");
+}
