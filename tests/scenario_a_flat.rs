@@ -218,6 +218,32 @@ fn a_marker_in_a_directory_that_others_can_write_is_refused() {
     assert!(!shared.join("rustow.toml").exists(), "init wrote nothing");
 }
 
+/// The same marker as a symlink to a trusted file is refused too: the
+/// directory that holds the symlink is the repository.
+#[test]
+fn a_symlinked_marker_in_a_directory_that_others_can_write_is_refused() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut fx = Fixture::new();
+    let shared = fx.base.join("shared");
+    write_file(
+        &shared.join("planted.tmpl"),
+        "{%- meta.type = \"copy\" %}\n{%- meta.destination = \".planted\" %}\nx\n",
+    );
+    write_file(&fx.base.join("own/trusted"), "");
+    std::os::unix::fs::symlink(fx.base.join("own/trusted"), shared.join(".rustowignore")).unwrap();
+    fs::create_dir(shared.join("work")).unwrap();
+    fs::set_permissions(&shared, fs::Permissions::from_mode(0o777)).unwrap();
+    fx.env_repo = false;
+    fx.cwd = shared.join("work");
+    let why = format!("{} is writable by others", shared.display());
+    for args in [&["status"][..], &[]] {
+        let out = fx.run(args);
+        assert_eq!(out.code, 2, "{args:?}: {out:?}");
+        assert!(out.stderr.contains(&why) && out.stderr.contains("--repo"), "{out:?}");
+    }
+    assert!(!fx.home_path(".planted").exists());
+}
+
 /// A marker file that others can write is refused the same way.
 #[test]
 fn a_marker_that_others_can_write_is_refused() {

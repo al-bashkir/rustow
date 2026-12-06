@@ -498,14 +498,16 @@ fn primary_members(passwd: &str, gid: u32) -> Vec<String> {
 }
 
 /// Applies `check_chain` to the real path of a cache entry, which may not
-/// exist yet (then the current user would create the missing part).
+/// exist yet (then the current user would create the missing part). Each
+/// symlink on the way passes the rule of `Dir::follow` too (`real_path`).
 pub fn trust_cache(entry: &Path, owner: u32) -> std::result::Result<(), String> {
     let mut existing = entry;
     while fs::symlink_metadata(existing).is_err() {
         existing = existing.parent().ok_or("cache path has no existing ancestor")?;
     }
     let creator = (existing != entry).then(|| geteuid().as_raw());
-    let real = real_path(existing).map_err(|e| format!("{}: {e}", existing.display()))?;
+    let mut budget = dir::MAX_SYMLINKS;
+    let real = real_path(existing, owner, &mut budget)?;
     trusted_chain(&real, owner)?;
     // The paths passed: only the creator is left to check.
     check_chain(&[], creator, owner, private_gid_of(owner))
@@ -542,21 +544,54 @@ fn owned(path: &Path) -> std::result::Result<Owned, String> {
     })
 }
 
-/// `fs::canonicalize` of `path`, with each directory resolved once for the
-/// run: below a real directory, a name that is not a symlink is real too.
-fn real_path(path: &Path) -> io::Result<PathBuf> {
+/// The real path of the absolute `path`, with each directory resolved once
+/// for the run: below a real directory, a name that is not a symlink is
+/// real too. Each symlink met, also in a symlink's text, passes the rule of
+/// `Dir::follow`: the directory that holds it passes `trusted_chain`, and
+/// root or `owner` owns it (mode 0). Else another user could point it
+/// elsewhere. `budget` counts the symlinks left to follow.
+fn real_path(path: &Path, owner: u32, budget: &mut u32) -> std::result::Result<PathBuf, String> {
     use std::collections::HashMap;
-    thread_local!(static REAL: std::cell::RefCell<HashMap<PathBuf, PathBuf>> = Default::default());
-    if let Some(real) = REAL.with_borrow(|r| r.get(path).cloned()) {
+    use std::path::Component;
+    thread_local!(static REAL: std::cell::RefCell<HashMap<(u32, PathBuf), PathBuf>> = Default::default());
+    let key = (owner, path.to_path_buf());
+    if let Some(real) = REAL.with_borrow(|r| r.get(&key).cloned()) {
         return Ok(real);
     }
-    let real = match (path.parent(), path.file_name()) {
-        (Some(up), Some(name)) if up.is_absolute() && !fs::symlink_metadata(path)?.is_symlink() => {
-            real_path(up)?.join(name)
+    let up_of = |budget: &mut u32| real_path(path.parent().unwrap_or(path), owner, budget);
+    let real = match path.components().next_back() {
+        Some(Component::RootDir) => PathBuf::from("/"),
+        // The parent of the real path before it, as the kernel resolves `..`.
+        Some(Component::ParentDir) => {
+            let up = up_of(budget)?;
+            up.parent().map_or_else(|| up.clone(), Path::to_path_buf)
         }
-        _ => fs::canonicalize(path)?,
+        Some(Component::Normal(name)) => {
+            let up = up_of(budget)?;
+            let here = up.join(name);
+            let meta = fs::symlink_metadata(&here).map_err(|e| format!("{}: {e}", here.display()))?;
+            if meta.is_symlink() {
+                *budget = budget
+                    .checked_sub(1)
+                    .ok_or_else(|| format!("{}: too many symlinks", here.display()))?;
+                trusted_chain(&up, owner)?;
+                let link = Owned {
+                    path: here.clone(),
+                    uid: meta.uid(),
+                    gid: meta.gid(),
+                    mode: 0,
+                    acl: Ok(false),
+                };
+                check_dir(&link, owner, private_gid_of(owner))?;
+                let text = fs::read_link(&here).map_err(|e| format!("{}: {e}", here.display()))?;
+                real_path(&up.join(text), owner, budget)?
+            } else {
+                here
+            }
+        }
+        _ => return Err(format!("{} is not an absolute path", path.display())),
     };
-    REAL.with_borrow_mut(|r| r.insert(path.to_path_buf(), real.clone()));
+    REAL.with_borrow_mut(|r| r.insert(key, real.clone()));
     Ok(real)
 }
 
@@ -1300,6 +1335,34 @@ mod tests {
         assert_eq!(trust_cache(&base.join("link/sub/f"), me), Err(open("real/sub")));
         assert_eq!(trust_cache(&base.join("link/sub/new"), me), Err(open("real/sub")));
         assert_eq!(trust_cache(&base.join("link/new"), me), Err(open("real")));
+    }
+
+    /// A symlink is judged as `Dir::follow` judges it: the directory that
+    /// holds it must pass the rule, not only its target.
+    #[test]
+    fn trust_cache_checks_the_directory_that_holds_a_symlink() {
+        let (_t, d) = tmp();
+        fs::write(d.join("real"), "x").unwrap();
+        fs::create_dir(d.join("open")).unwrap();
+        fs::set_permissions(d.join("open"), fs::Permissions::from_mode(0o777)).unwrap();
+        symlink(d.join("real"), d.join("open/marker")).unwrap();
+        let e = trust_cache(&d.join("open/marker"), geteuid().as_raw()).unwrap_err();
+        assert!(e.contains("writable by others"), "{e}");
+    }
+
+    #[test]
+    fn trust_cache_refuses_a_symlink_loop_and_follows_dot_dot_in_a_link_text() {
+        let (_t, d) = tmp();
+        let me = geteuid().as_raw();
+        symlink(d.join("b"), d.join("a")).unwrap();
+        symlink(d.join("a"), d.join("b")).unwrap();
+        assert!(trust_cache(&d.join("a"), me).is_err());
+        fs::create_dir(d.join("sub")).unwrap();
+        fs::create_dir(d.join("real")).unwrap();
+        fs::set_permissions(d.join("real"), fs::Permissions::from_mode(0o777)).unwrap();
+        symlink("../real", d.join("sub/link")).unwrap();
+        let e = trust_cache(&d.join("sub/link"), me).unwrap_err();
+        assert_eq!(e, format!("{} is writable by others", d.join("real").display()));
     }
 
     #[test]
