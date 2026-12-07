@@ -10,9 +10,11 @@ env:
 jobs:
   ci:
     uses: ./.github/workflows/ci.yml
-    # Read-only also when the repository default changes.
+    # Read-only also when the repository default changes. The audit job of
+    # ci.yml needs checks: write; a called job cannot get more than this.
     permissions:
       contents: read
+      checks: write
 
   build:
     needs: ci
