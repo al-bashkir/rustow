@@ -206,6 +206,8 @@ fn completions_print_a_script_that_calls_rustow() {
     let zsh = fx.ok(&["completions", "zsh"]).stdout;
     assert!(zsh.starts_with("#compdef rustow"), "{zsh}");
     assert!(zsh.contains("RUSTOW_COMPLETE=\"zsh\""), "{zsh}");
+    // zsh must insert `~/` as typed: a quoted tilde names no home.
+    assert!(zsh.contains("compset -P '\\~/'"), "{zsh}");
     // Installed in fpath as _rustow, the first TAB must complete, not only register.
     assert!(zsh.contains("[ \"$funcstack[1]\" = \"_rustow\" ]"), "{zsh}");
     for shell in ["bash", "fish"] {

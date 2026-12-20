@@ -29,6 +29,15 @@ pub const SHELLS: Shells<'static> = Shells(&[
     &DashFirst(Zsh),
 ]);
 
+/// Added to the zsh script: zsh quotes a `~` in a candidate, and a quoted
+/// `~/` names no home. So the `~/` that the user typed stays as it is, and
+/// only the rest of the word completes.
+const ZSH_TILDE: &str = r#"    if [[ "${words[CURRENT]}" == '~/'* ]] && compset -P '\~/'; then
+        completions=("${completions[@]#\~/}")
+    fi
+"#;
+const ZSH_ANCHOR: &str = "    if [[ -n $completions ]]; then\n";
+
 /// A shell whose candidates leave out options until the current word
 /// starts with `-`. clap_complete offers them for an empty word too.
 struct DashFirst<S>(S);
@@ -50,7 +59,11 @@ impl<S: EnvCompleter> EnvCompleter for DashFirst<S> {
         completer: &str,
         buf: &mut dyn Write,
     ) -> io::Result<()> {
-        self.0.write_registration(var, name, bin, completer, buf)
+        let mut script = Vec::new();
+        self.0.write_registration(var, name, bin, completer, &mut script)?;
+        // Only the zsh script has the anchor.
+        let script = String::from_utf8_lossy(&script).replacen(ZSH_ANCHOR, &format!("{ZSH_TILDE}{ZSH_ANCHOR}"), 1);
+        buf.write_all(script.as_bytes())
     }
 
     fn write_complete(
