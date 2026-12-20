@@ -493,7 +493,7 @@ mod tests {
             json!({ "editor": "nvim", "git": { "user_name": "Example User" } })
                 .as_object()
                 .unwrap(),
-            &host(),
+            &Host::current(String::new()),
             Path::new("/home/u"),
         )
     }
