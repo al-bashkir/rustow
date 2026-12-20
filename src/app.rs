@@ -415,7 +415,7 @@ fn deploy(g: &Global, env: &Env, printer: &mut Printer, a: &DeployArgs, selector
         ctx,
         mut state,
         discovery,
-        plan,
+        mut plan,
         _lock: held,
     } = prepare(open(g, env, printer)?, printer, paths, selector, (!g.dry_run, true))?;
     printer.warn(ctx.skipped(&discovery, paths)?);
@@ -424,23 +424,18 @@ fn deploy(g: &Global, env: &Env, printer: &mut Printer, a: &DeployArgs, selector
     let unwanted = plan::plan_unwanted(&ctx, &discovery, paths, selector, &state)?;
     let removing = execute::predict_removal(&unwanted);
     let policy = a.conflict.policy();
+    plan.set_policy(policy);
     if stops(g.dry_run, policy, &plan, &removing) {
         let others = removing.into_iter().chain(orphaned).collect();
-        return Ok(unrun(&plan, policy, others, g.dry_run, printer));
+        return Ok(unrun(&plan, others, g.dry_run, printer));
     }
-    let mut items = run_plan(&ctx, plan, unwanted, policy, &mut state)?;
+    let mut items = run_plan(&ctx, plan, unwanted, &mut state)?;
     items.extend(orphaned);
     finish(&ctx, &mut state, held.as_ref(), printer, &items)
 }
 
 /// Executes `plan` and the removals `unwanted`, with a backup directory of this run.
-fn run_plan(
-    ctx: &Context,
-    plan: Plan,
-    unwanted: Vec<plan::Removal>,
-    policy: Policy,
-    state: &mut State,
-) -> Result<Vec<ItemReport>> {
+fn run_plan(ctx: &Context, plan: Plan, unwanted: Vec<plan::Removal>, state: &mut State) -> Result<Vec<ItemReport>> {
     let stop = interrupt_flag()?;
     let backup_dir =
         ctx.state_dir
@@ -448,7 +443,6 @@ fn run_plan(
             .join(&ctx.repo_id)
             .join(format!("{}-{}", fsops::timestamp(), std::process::id()));
     let run = Run {
-        policy,
         backup_dir: &backup_dir,
         cache_dir: &ctx.cache_dir,
         stop: &stop,
@@ -487,23 +481,23 @@ fn import_files(ctx: &mut Context, state: &mut State, batch: &import::Batch) -> 
     let discovery = ctx.discover()?;
     let mut plan = plan::build(ctx, &discovery, &ctx.select(&discovery, &paths)?, state, true)?;
     plan.replace_identical();
-    let items = run_plan(ctx, plan, Vec::new(), Policy::Skip, state)?;
+    let items = run_plan(ctx, plan, Vec::new(), state)?;
     Ok(items.into_iter().map(import::report).collect())
 }
 
 /// True when a deploy run must change nothing: a dry run, or a conflict or
 /// failure under the abort policy, in `plan` or in the predicted `removing`.
 fn stops(dry_run: bool, policy: Policy, plan: &Plan, removing: &[ItemReport]) -> bool {
-    let blocked = || execute::blocked(plan, policy) || execute::exit_code(removing) != 0;
+    let blocked = || execute::blocked(plan) || execute::exit_code(removing) != 0;
     dry_run || (policy == Policy::Abort && blocked())
 }
 
 /// Prints what each item of `plan` would do under `policy`, then `others`
 /// (predicted removals and orphans), for a dry run or a run that the abort
 /// policy stopped, and gives the exit code.
-fn unrun(plan: &Plan, policy: Policy, others: Vec<ItemReport>, dry_run: bool, printer: &Printer) -> i32 {
+fn unrun(plan: &Plan, others: Vec<ItemReport>, dry_run: bool, printer: &Printer) -> i32 {
     let predicted = plan.items.iter().map(|i| {
-        let (action, detail) = execute::predict(i, policy);
+        let (action, detail) = execute::predict(i);
         ItemReport::of(i, action, detail)
     });
     let items: Vec<ItemReport> = predicted.chain(others).collect();

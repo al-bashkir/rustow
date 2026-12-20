@@ -14,6 +14,7 @@ use zeroize::Zeroizing;
 
 use crate::config::{Backend, CONFIG_FILE, LOCAL_FILE, Metadata, Owner};
 use crate::error::{Error, Result};
+use crate::execute::Policy;
 use crate::fsops::{self, DirId, FileMeta, Observed, ParentState};
 use crate::hash::Hash;
 use crate::paths::{RelPath, Scope, link_text};
@@ -410,6 +411,20 @@ pub struct PlanItem {
     /// Destination as configured (target root + relative path); state key.
     pub dest: PathBuf,
     pub step: Step,
+    /// What the executor does with a conflict of this item.
+    pub policy: Policy,
+}
+
+impl PlanItem {
+    /// An item that leaves a conflict alone (`Plan::set_policy` changes it).
+    fn new(source: Source, dest: PathBuf, step: Step) -> PlanItem {
+        PlanItem {
+            source,
+            dest,
+            step,
+            policy: Policy::Skip,
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -418,6 +433,11 @@ pub struct Plan {
 }
 
 impl Plan {
+    /// Gives every item the same policy.
+    pub fn set_policy(&mut self, policy: Policy) {
+        self.items.iter_mut().for_each(|i| i.policy = policy);
+    }
+
     /// For `import`: a conflict with a regular file that already has the
     /// content which rustow deploys becomes an update. The executor checks
     /// the file again, then replaces it with one rename. Any other
@@ -567,11 +587,7 @@ fn plan_source(
         Some(detail) => blocked(Conflict::Collision, detail.clone()),
         None => plan_one(ctx, source, &dest, state, folding.unfolding(source))?,
     };
-    Ok(PlanItem {
-        source: source.clone(),
-        dest,
-        step,
-    })
+    Ok(PlanItem::new(source.clone(), dest, step))
 }
 
 /// A whole directory deployed as one symlink into the repository.
@@ -588,7 +604,7 @@ fn plan_fold(ctx: &Context, dir: &RelPath, state: &State) -> Result<PlanItem> {
         d.record.folded_dir = true;
         d.detail = Some("folded directory".into());
     }
-    Ok(PlanItem { source, dest, step })
+    Ok(PlanItem::new(source, dest, step))
 }
 
 /// Replaces rustow's folded directory link by a real directory, unless
@@ -619,11 +635,11 @@ fn plan_unfolds(
 /// too: its destination path still runs through rustow's folded link.
 fn below_blocked_unfold(ctx: &Context, source: &Source, blocked: &BTreeSet<RelPath>) -> Option<PlanItem> {
     let dir = fold::dir_above(source, blocked)?;
-    Some(PlanItem {
-        source: source.clone(),
-        dest: ctx.dest_path(source),
-        step: unfold_pending(dir),
-    })
+    Some(PlanItem::new(
+        source.clone(),
+        ctx.dest_path(source),
+        unfold_pending(dir),
+    ))
 }
 
 fn unfold_pending(dir: &RelPath) -> Step {
@@ -709,7 +725,7 @@ fn plan_unfold(ctx: &Context, sources: &HashSet<&RelPath>, dir: &RelPath, state:
             detail: dest.display().to_string(),
         },
     };
-    Ok(PlanItem { source, dest, step })
+    Ok(PlanItem::new(source, dest, step))
 }
 
 /// Unfolds `path` only when it is still the link rustow recorded. `fold`
@@ -2188,6 +2204,7 @@ mod tests {
                 },
                 dest: "/h/a".into(),
                 step: Step::Deploy(Box::new(d)),
+                policy: Policy::Skip,
             }],
         }
     }

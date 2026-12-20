@@ -120,15 +120,16 @@ pub fn exit_code(items: &[ItemReport]) -> i32 {
     }
 }
 
-/// True when the plan holds a conflict or failure that the policy does not resolve.
-pub fn blocked(plan: &Plan, policy: Policy) -> bool {
+/// True when the plan holds a conflict or failure that its policy does not resolve.
+pub fn blocked(plan: &Plan) -> bool {
     plan.items
         .iter()
-        .any(|i| matches!(predict(i, policy).0, Action::Conflict | Action::Skip | Action::Fail))
+        .any(|i| matches!(predict(i).0, Action::Conflict | Action::Skip | Action::Fail))
 }
 
 /// The action `execute` would take for an item, and why.
-pub fn predict(item: &PlanItem, policy: Policy) -> (Action, Option<String>) {
+pub fn predict(item: &PlanItem) -> (Action, Option<String>) {
+    let policy = item.policy;
     match &item.step {
         Step::Failed(msg) => (Action::Fail, Some(msg.clone())),
         Step::Unfold { .. } => (
@@ -216,14 +217,13 @@ fn deploy_action(d: &Deploy) -> Action {
 
 /// Where backups of this run go, and how the executor stops early.
 pub struct Run<'a> {
-    pub policy: Policy,
     pub backup_dir: &'a Path,
     /// Cache root; checked (real 0700 directory owned by the user) before any cache write.
     pub cache_dir: &'a Path,
     pub stop: &'a AtomicBool,
 }
 
-/// Executes every item the policy allows, then `removals`, and records
+/// Executes every item that its policy allows, then `removals`, and records
 /// the results in `state`. The `sudo` deploys and removals wait for one
 /// sudo helper call at the end.
 pub fn execute(plan: Plan, removals: Vec<Removal>, run: &Run, state: &mut State) -> Vec<ItemReport> {
@@ -248,7 +248,7 @@ pub fn execute(plan: Plan, removals: Vec<Removal>, run: &Run, state: &mut State)
 /// Executes one item. For a `sudo` deploy it writes nothing; the bool says
 /// that the destination waits for the sudo helper.
 fn execute_item(item: &PlanItem, run: &Run, state: &mut State) -> (Action, Option<String>, bool) {
-    let (action, detail) = predict(item, run.policy);
+    let (action, detail) = predict(item);
     if run.stop.load(Ordering::SeqCst) {
         return (Action::Fail, Some(INTERRUPTED.into()), false);
     }
@@ -294,9 +294,9 @@ fn run_sudo(
     for (index, item) in queued {
         let Step::Deploy(d) = &item.step else { continue };
         let backup = backup_path(run, item, false);
-        match temp_for(d, run.policy, &backup) {
+        match temp_for(d, item.policy, &backup) {
             Ok(temp) => {
-                let policy = run.policy;
+                let policy = item.policy;
                 jobs.push(Job::Write {
                     deploy: &**d,
                     policy,
@@ -353,7 +353,7 @@ fn sudo_report(report: &mut ItemReport, result: Result<Option<String>>, record: 
 fn apply(d: &Deploy, item: &PlanItem, run: &Run, state: &mut State) -> Result<Option<String>> {
     let cached = apply_cache(d, item, run)?;
     let backup = backup_path(run, item, false);
-    let temp = temp_for(d, run.policy, &backup)?;
+    let temp = temp_for(d, item.policy, &backup)?;
     let (mut from, len) = d.open_content()?;
     let new = NewFile {
         from: &mut from,
@@ -361,7 +361,7 @@ fn apply(d: &Deploy, item: &PlanItem, run: &Run, state: &mut State) -> Result<Op
         temp: &temp,
     };
     let mut created = Vec::new();
-    let written = write_dest(d, new, run.policy, &backup, me(), &mut created);
+    let written = write_dest(d, new, item.policy, &backup, me(), &mut created);
     state.created_dirs.extend(created);
     let extra = written?;
     if d.record.folded_dir {
@@ -500,7 +500,7 @@ fn apply_cache(d: &Deploy, item: &PlanItem, run: &Run) -> Result<Option<String>>
     let dir = fsops::private_tree(run.cache_dir, parent)?;
     recheck(&dir, name, &cache.path, &cache.observed, None)?;
     let to = backup_path(run, item, true);
-    let away = matches!(cache.decision, Decision::Conflict(_)) && run.policy == Policy::Backup;
+    let away = matches!(cache.decision, Decision::Conflict(_)) && item.policy == Policy::Backup;
     let temp = temp_in(Some(&dir.path), away, &to)?;
     let mut detail = None;
     if away {
@@ -1004,6 +1004,7 @@ pub(crate) mod tests {
                 source,
                 dest: path.to_path_buf(),
                 step: Step::Deploy(Box::new(create(path, desired, content))),
+                policy: Policy::Abort,
             }],
         }
     }
@@ -1037,12 +1038,43 @@ pub(crate) mod tests {
     fn run_plan(plan: Plan, dir: &Path) -> Vec<ItemReport> {
         let stop = AtomicBool::new(false);
         let run = Run {
-            policy: Policy::Abort,
             backup_dir: &dir.join("bk"),
             cache_dir: &dir.join("cache"),
             stop: &stop,
         };
         execute(plan, Vec::new(), &run, &mut State::default())
+    }
+
+    /// Each item follows its own policy, also in one run.
+    #[test]
+    fn each_item_has_its_own_policy() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut plan = Plan::default();
+        for (name, policy) in [
+            ("backup", Policy::Backup),
+            ("over", Policy::Overwrite),
+            ("skip", Policy::Skip),
+        ] {
+            let dest = dir.path().join(name);
+            fs::write(&dest, name).unwrap();
+            let mut one = create_plan(&dest, Desired::Symlink("target".into()), None);
+            let mut item = one.items.remove(0);
+            item.source.dest = RelPath::parse(name).unwrap();
+            item.policy = policy;
+            if let Step::Deploy(d) = &mut item.step {
+                d.observed = fsops::inspect(&dest).unwrap();
+                d.decision = Decision::Conflict(Conflict::Unmanaged);
+            }
+            plan.items.push(item);
+        }
+        assert!(blocked(&plan), "one item stays a conflict");
+        let report = run_plan(plan, dir.path());
+        let actions: Vec<Action> = report.iter().map(|r| r.action).collect();
+        assert_eq!(actions, [Action::Replace, Action::Replace, Action::Skip], "{report:?}");
+        assert_eq!(fs::read(dir.path().join("bk/home/backup")).unwrap(), b"backup");
+        assert!(!dir.path().join("bk/home/over").exists());
+        assert!(dir.path().join("over").is_symlink());
+        assert_eq!(fs::read(dir.path().join("skip")).unwrap(), b"skip");
     }
 
     #[test]
