@@ -187,20 +187,7 @@ fn describe(label: &str, d: &Deploy) -> Result<(String, bool)> {
     let mut out = String::new();
     let mut binary = false;
     match &d.desired {
-        Desired::Symlink(target) => {
-            let link = format!("would link to {}\n", shown(&target.display().to_string()));
-            if matches!(d.observed, Observed::File { .. }) {
-                return describe_replaced(label, d, target, &link);
-            }
-            if !matches!(&d.observed, Observed::Symlink(t) if t == target) {
-                out.push_str(&format!("{label}: {}; {link}", what(&d.observed)));
-            }
-            if let Some(cache) = &d.cache {
-                let (text, bin) = cache_diff(label, cache)?;
-                binary |= bin;
-                out.push_str(&text);
-            }
-        }
+        Desired::Symlink(target) => return describe_link(label, d, target),
         Desired::File { meta, hash } => {
             if !matches!(d.observed, Observed::File { .. } | Observed::Missing) {
                 out.push_str(&format!(
@@ -221,33 +208,46 @@ fn describe(label: &str, d: &Deploy) -> Result<(String, bool)> {
     Ok((out, binary))
 }
 
-/// `describe` for a file in the way of the link to `target`: its diff against
-/// the content behind the link. The cache entry shows too only when it is a
-/// conflict of its own; a new one has that same content.
-fn describe_replaced(label: &str, d: &Deploy, target: &Path, link: &str) -> Result<(String, bool)> {
-    let (diff, mut binary) = match &d.cache {
-        Some(cache) => content_diff(label, &d.path, &d.observed, (&cache.hash, Some(&cache.content)))?,
-        None => {
-            let path = fsops::split(&d.path)?.0.join(target);
-            let (hash, len) = fsops::hash_file(&path)?;
-            content_diff(
-                label,
-                &d.path,
-                &d.observed,
-                (&hash, Some(&Content::Source { path, len })),
-            )?
-        }
+/// `describe` for the link to `target`.
+fn describe_link(label: &str, d: &Deploy, target: &Path) -> Result<(String, bool)> {
+    let link = format!("would link to {}\n", shown(&target.display().to_string()));
+    let line = match &d.observed {
+        Observed::File { .. } => return describe_replaced(label, d, target, &link),
+        Observed::Symlink(have) if have == target => String::new(),
+        other => format!("{label}: {}; {link}", what(other)),
     };
+    let Some(cache) = &d.cache else {
+        return Ok((line, false));
+    };
+    let (text, binary) = cache_diff(label, cache)?;
+    Ok((line + &text, binary))
+}
+
+/// `describe_link` for a file in the way: its diff against the content behind
+/// the link. The cache entry shows too only when it is a conflict of its own;
+/// a new one has that same content.
+fn describe_replaced(label: &str, d: &Deploy, target: &Path, link: &str) -> Result<(String, bool)> {
+    let (diff, binary) = replaced_diff(label, d, target)?;
     let same = if diff.is_empty() { " with the same content" } else { "" };
-    let mut out = format!("{label}: {}{same}; {link}{diff}", what(&d.observed));
-    if let Some(cache) = &d.cache
-        && matches!(cache.decision, Decision::Conflict(_))
-    {
-        let (text, bin) = cache_diff(&format!("{label} (cache entry)"), cache)?;
-        binary |= bin;
-        out.push_str(&text);
+    let text = format!("{label}: {}{same}; {link}{diff}", what(&d.observed));
+    match &d.cache {
+        Some(cache) if matches!(cache.decision, Decision::Conflict(_)) => {
+            let (edit, bin) = cache_diff(&format!("{label} (cache entry)"), cache)?;
+            Ok((text + &edit, binary || bin))
+        }
+        _ => Ok((text, binary)),
     }
-    Ok((out, binary))
+}
+
+/// The diff of the file at the destination of `d` against the content behind the link to `target`.
+fn replaced_diff(label: &str, d: &Deploy, target: &Path) -> Result<(String, bool)> {
+    let diff = |hash, content| content_diff(label, &d.path, &d.observed, (hash, Some(content)));
+    if let Some(cache) = &d.cache {
+        return diff(&cache.hash, &cache.content);
+    }
+    let path = fsops::split(&d.path)?.0.join(target);
+    let (hash, len) = fsops::hash_file(&path)?;
+    diff(&hash, &Content::Source { path, len })
 }
 
 fn cache_diff(label: &str, cache: &CacheWrite) -> Result<(String, bool)> {
