@@ -63,7 +63,10 @@ fn a_dry_run_writes_nothing() {
     let fx = repo("");
     let original = fx.write_home(".bashrc", "b\n");
     let out = fx.ok(&["import", "-n", ".bashrc"]);
-    assert!(out.stdout.contains("import ~/.bashrc  <- .bashrc (link)"), "{out:?}");
+    assert!(
+        out.stdout.contains("<- .bashrc (link): original replaced by a link"),
+        "{out:?}"
+    );
     assert!(out.stdout.contains("dry run, nothing written: 1 to change"), "{out:?}");
     assert!(is_regular(&original) && !fx.repo.join(".bashrc").exists());
     assert!(fx.state_json().is_null());
@@ -221,6 +224,12 @@ fn each_refused_path_changes_nothing() {
         Refusal {
             setup: |fx| drop(fx.write_home("rustow.toml", "x\n")),
             path: "rustow.toml",
+            text: "is reserved",
+            ..PLAIN
+        },
+        Refusal {
+            setup: |fx| drop(fx.write_home("rustowroot", "x\n")),
+            path: "rustowroot",
             text: "is reserved",
             ..PLAIN
         },
@@ -619,6 +628,8 @@ fn a_repeat_finishes_a_run_that_saved_no_state() {
             fs::remove_file(path).unwrap();
         }
     }
+    // The link is no original to copy.
+    refused(&fx, &["--copy", "a"], 2, "is a symlink");
     let out = fx.ok(&["import", "-n", "a", "b"]);
     assert!(
         out.stdout.contains("<- a (link): already a link to the repository"),
@@ -654,4 +665,30 @@ fn another_option_for_an_imported_file_is_refused() {
     fx.ok(&["import", "--link", "x"]);
     fx.ok(&["import", "--template", "t"]);
     fx.ok(&["import", "x", "t"]);
+}
+
+#[test]
+fn a_dry_run_says_that_a_copy_stays_in_place() {
+    let fx = repo("");
+    fx.write_home("x", "x\n");
+    let out = fx.ok(&["import", "-n", "--copy", "x"]);
+    assert!(out.stdout.contains("<- x (copy): original left in place"), "{out:?}");
+}
+
+/// The pattern `x/` ignores only directories.
+#[test]
+fn a_directory_pattern_does_not_ignore_a_file() {
+    let rule = |pattern| {
+        format!(
+            "[[global_rules]]\nos = \"{}\"\nignore = [\"{pattern}\"]\n",
+            std::env::consts::OS
+        )
+    };
+    let fx = repo(&rule("x/"));
+    fx.write_home("x", "x\n");
+    fx.ok(&["import", "x"]);
+    let fx = repo(&rule("y/"));
+    fx.write(".rustowignore", "y\n");
+    fx.write_home("y", "y\n");
+    refused(&fx, &["y"], 2, "is ignored by .rustowignore");
 }

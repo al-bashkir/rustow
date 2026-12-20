@@ -97,18 +97,23 @@ pub fn check(ctx: &Context, env: &Env, state: &State, discovery: &Discovery, arg
             batch.done.push(report);
             continue;
         }
-        let kind = kind(args, scope, ctx.config.defaults.mode)?;
-        let path = repo_path(ctx, kind, scope, rel)?;
-        let import = match check_linked(ctx, kind, scope, &path, &dest)? {
-            Some(import) => import,
-            None => check_file(ctx, kind, scope, path, &dest, dest.clone())?,
-        };
+        let import = check_new(ctx, args, scope, rel, &dest)?;
         if batch.imports.iter().all(|i| i.source.path != import.source.path) {
             batch.imports.push(import);
         }
     }
     check_collisions(ctx, discovery, &batch.imports)?;
     Ok(batch)
+}
+
+/// Checks the file `dest`, which has no record: `rel` below the target of `scope`.
+fn check_new(ctx: &Context, args: &ImportArgs, scope: Scope, rel: RelPath, dest: &Path) -> Result<Import> {
+    let kind = kind(args, scope, ctx.config.defaults.mode)?;
+    let path = repo_path(ctx, kind, scope, rel)?;
+    match check_linked(ctx, kind, scope, &path, dest)? {
+        Some(import) => Ok(import),
+        None => check_file(ctx, kind, scope, path, dest, dest.to_path_buf()),
+    }
 }
 
 /// The repository path that deploys to `rel` below the target of `scope`.
@@ -129,13 +134,7 @@ fn locate(ctx: &Context, env: &Env, arg: &Path) -> Result<(Scope, RelPath)> {
     let given = env.absolute(arg)?;
     let found = fs::symlink_metadata(&given).map_err(|e| usage(&format!("cannot be imported: {e}")))?;
     let written = normalize(&given);
-    let real = real_path(&given).ok_or_else(|| usage("does not name a file"))?;
-    if real.starts_with(&ctx.root) {
-        return Err(usage("is inside the repository already"));
-    }
-    if real.starts_with(&ctx.cache_dir) || real.starts_with(&ctx.state_dir) {
-        return Err(usage("is inside the cache or the state directory of rustow"));
-    }
+    let real = outside_path(ctx, &given).map_err(usage)?;
     let (scope, rel) = below_target(ctx, env, &written, &real)
         .ok_or_else(|| usage("is not below the home target or the root target"))?;
     let rel = rel.to_str().ok_or_else(|| usage("is not valid UTF-8"))?;
@@ -166,8 +165,20 @@ fn below_target<'a>(ctx: &Context, env: &Env, written: &'a Path, real: &'a Path)
 }
 
 /// `path` with its directory resolved; the last component stays as it is.
-fn real_path(path: &Path) -> Option<PathBuf> {
-    Some(path.parent()?.canonicalize().ok()?.join(path.file_name()?))
+/// A path in a directory of rustow itself is an error.
+fn outside_path(ctx: &Context, path: &Path) -> Result<PathBuf, &'static str> {
+    let dir = path.parent().and_then(|p| p.canonicalize().ok());
+    let (Some(dir), Some(name)) = (dir, path.file_name()) else {
+        return Err("does not name a file");
+    };
+    let real = dir.join(name);
+    if real.starts_with(&ctx.root) {
+        return Err("is inside the repository already");
+    }
+    if real.starts_with(&ctx.cache_dir) || real.starts_with(&ctx.state_dir) {
+        return Err("is inside the cache or the state directory of rustow");
+    }
+    Ok(real)
 }
 
 /// The report of a file that is rustow's recorded link already. An option
@@ -378,15 +389,15 @@ pub fn write(ctx: &Context, batch: &Batch) -> Result<()> {
         .imports
         .iter()
         .filter(|i| !i.exists)
-        .try_for_each(|i| write_copy(ctx, i))
+        .try_for_each(|i| write_copy(&ctx.root, i))
 }
 
 /// Writes one repository copy, never over a file that is there. A file
 /// that changed since the check fails.
-fn write_copy(ctx: &Context, import: &Import) -> Result<()> {
+fn write_copy(root: &Path, import: &Import) -> Result<()> {
     let me = geteuid().as_raw();
     let path = &import.source.path;
-    let mut dir = fsops::open_ready(&ctx.root, me)?;
+    let mut dir = fsops::open_ready(root, me)?;
     if let Some(parent) = path.parent() {
         for name in parent.components() {
             dir = dir.mkdir(OsStr::new(name), 0o755, me)?.0;
@@ -491,6 +502,7 @@ pub fn report(mut item: ItemReport) -> ItemReport {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::Config;
 
     #[test]
     fn only_your_files_and_root_owned_system_files_are_allowed() {
@@ -530,5 +542,26 @@ mod tests {
             let got = kind(&args(link, copy), scope, default).ok();
             assert_eq!(got, want, "{link} {copy} {scope:?} {default:?}");
         }
+    }
+
+    /// A file that appears after the check stays.
+    #[test]
+    fn a_copy_never_replaces_a_file_in_the_repository() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        fs::write(root.join("x"), "theirs\n").unwrap();
+        let import = Import {
+            source: source::classify(&RelPath::parse("x").unwrap(), &Config::default()).unwrap(),
+            from: PathBuf::new(),
+            text: Some("ours\n".into()),
+            hash: Hash::of(b"ours\n"),
+            len: 5,
+            mode: 0o644,
+            exists: false,
+            linked: false,
+        };
+        assert!(write_copy(&root, &import).is_err());
+        assert_eq!(fs::read_to_string(root.join("x")).unwrap(), "theirs\n");
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 1, "no temporary file stays");
     }
 }
