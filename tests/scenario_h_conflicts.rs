@@ -924,7 +924,7 @@ fn ask_names_a_conflict_of_the_cache_entry() {
     fx.ok(&["apply"]);
     fs::write(fs::canonicalize(fx.home_path(".t")).unwrap(), "edited\n").unwrap();
     fx.write(".t.tmpl", "two\n");
-    let out = fx.run_tty(&ASK, "b\n");
+    let out = fx.run_tty(&ASK, "d\nb\n");
     assert_eq!(out.code, 0, "{out:?}");
     assert!(
         out.stderr
@@ -960,7 +960,7 @@ fn a_question_names_a_second_conflict_on_the_cache_entry() {
     fs::remove_file(fx.home_path(".t")).unwrap();
     fx.write_home(".t", "own file\n");
     fx.write(".t.tmpl", "two\n");
-    let out = fx.run_tty(&ASK, "b\n");
+    let out = fx.run_tty(&ASK, "d\nb\n");
     assert_eq!(out.code, 0, "{out:?}");
     assert!(
         out.stderr.contains(
@@ -969,6 +969,12 @@ fn a_question_names_a_second_conflict_on_the_cache_entry() {
         ),
         "{out:?}"
     );
+    for part in [
+        "--- a/~/.t\n+++ b/~/.t\n@@ -1 +1 @@\n-own file\n+two\n",
+        "--- a/~/.t (cache entry)\n+++ b/~/.t (cache entry)\n@@ -1 +1 @@\n-cache edit\n+two\n",
+    ] {
+        assert!(out.stderr.contains(part), "{part:?} in {out:?}");
+    }
     assert_eq!(read(&fx.home_path(".t")), "two\n");
     let mut saved: Vec<String> = walk(&fx.state.join("rustow/backups")).iter().map(|f| read(f)).collect();
     saved.sort();

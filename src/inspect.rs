@@ -15,7 +15,7 @@ use crate::execute::{Action, ItemReport, deploy_conflict};
 use crate::fsops::{self, FileMeta, Observed};
 use crate::hash::Hash;
 use crate::paths::RelPath;
-use crate::plan::{self, Conflict, Content, Decision, Deploy, Desired, Plan, PlanItem, Step, resolve_id};
+use crate::plan::{self, CacheWrite, Conflict, Content, Decision, Deploy, Desired, Plan, PlanItem, Step, resolve_id};
 use crate::repo::Context;
 use crate::report::{self, Printer, Tone, shown};
 use crate::source::{
@@ -187,17 +187,16 @@ fn describe(label: &str, d: &Deploy) -> Result<(String, bool)> {
     let mut out = String::new();
     let mut binary = false;
     match &d.desired {
-        Desired::Symlink(text) => {
-            if !matches!(&d.observed, Observed::Symlink(t) if t == text) {
-                out.push_str(&format!(
-                    "{label}: {}; would link to {}\n",
-                    what(&d.observed),
-                    shown(&text.display().to_string())
-                ));
+        Desired::Symlink(target) => {
+            let link = format!("would link to {}\n", shown(&target.display().to_string()));
+            if matches!(d.observed, Observed::File { .. }) {
+                return describe_replaced(label, d, target, &link);
+            }
+            if !matches!(&d.observed, Observed::Symlink(t) if t == target) {
+                out.push_str(&format!("{label}: {}; {link}", what(&d.observed)));
             }
             if let Some(cache) = &d.cache {
-                let (text, bin) =
-                    content_diff(label, &cache.path, &cache.observed, (&cache.hash, Some(&cache.content)))?;
+                let (text, bin) = cache_diff(label, cache)?;
                 binary |= bin;
                 out.push_str(&text);
             }
@@ -220,6 +219,39 @@ fn describe(label: &str, d: &Deploy) -> Result<(String, bool)> {
         }
     }
     Ok((out, binary))
+}
+
+/// `describe` for a file in the way of the link to `target`: its diff against
+/// the content behind the link. The cache entry shows too only when it is a
+/// conflict of its own; a new one has that same content.
+fn describe_replaced(label: &str, d: &Deploy, target: &Path, link: &str) -> Result<(String, bool)> {
+    let (diff, mut binary) = match &d.cache {
+        Some(cache) => content_diff(label, &d.path, &d.observed, (&cache.hash, Some(&cache.content)))?,
+        None => {
+            let path = fsops::split(&d.path)?.0.join(target);
+            let (hash, len) = fsops::hash_file(&path)?;
+            content_diff(
+                label,
+                &d.path,
+                &d.observed,
+                (&hash, Some(&Content::Source { path, len })),
+            )?
+        }
+    };
+    let same = if diff.is_empty() { " with the same content" } else { "" };
+    let mut out = format!("{label}: {}{same}; {link}{diff}", what(&d.observed));
+    if let Some(cache) = &d.cache
+        && matches!(cache.decision, Decision::Conflict(_))
+    {
+        let (text, bin) = cache_diff(&format!("{label} (cache entry)"), cache)?;
+        binary |= bin;
+        out.push_str(&text);
+    }
+    Ok((out, binary))
+}
+
+fn cache_diff(label: &str, cache: &CacheWrite) -> Result<(String, bool)> {
+    content_diff(label, &cache.path, &cache.observed, (&cache.hash, Some(&cache.content)))
 }
 
 /// The diff of the current file at `path` (seen as `observed`) against the

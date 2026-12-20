@@ -76,15 +76,15 @@ conflict 1 of 3: ~/.bashrc  <- .bashrc (link): existing destination is not manag
 [s]kip, [b]ackup, [o]verwrite, [d]iff, [q]uit? (S, B, O: also for all others) [s]
 ```
 
-| Answer        | Effect                                                                                                                                                  |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `s` or Enter  | Leave this destination.                                                                                                                                 |
-| `b`           | Move it to the backup directory, then deploy.                                                                                                           |
-| `o`           | Replace it.                                                                                                                                             |
-| `S`, `B`, `O` | The same answer for this conflict and all that follow.                                                                                                  |
-| `d`           | Show what `rustow diff` shows for it, then ask again. For a link over a normal file, this is one line without the content. It can show private content. |
-| `q` or Ctrl-D | Stop. Nothing changed. Exit 3. An answer counts only after Enter.                                                                                       |
-| Ctrl-C        | Stop. Nothing changed. Exit 130.                                                                                                                        |
+| Answer        | Effect                                                                             |
+| ------------- | ---------------------------------------------------------------------------------- |
+| `s` or Enter  | Leave this destination.                                                            |
+| `b`           | Move it to the backup directory, then deploy.                                      |
+| `o`           | Replace it.                                                                        |
+| `S`, `B`, `O` | The same answer for this conflict and all that follow.                             |
+| `d`           | Show what `rustow diff` shows for it, then ask again. It can show private content. |
+| `q` or Ctrl-D | Stop. Nothing changed. Exit 3. An answer counts only after Enter.                  |
+| Ctrl-C        | Stop. Nothing changed. Exit 130.                                                   |
 
 When the cache entry behind a link was edited too, the question names it, and the answer holds for both. All questions come before the first change. Other conflicts, for example a directory in the way, get no question, and rustow reports them. The same holds for a system file that you cannot read, when only root can find its change. If a file changes after its question, that item fails and the file stays.
 
@@ -266,7 +266,7 @@ The state can record a destination that is not under the current target, for exa
 
 ## diff
 
-`diff` uses the same plan as `apply`. It prints unified diffs for copies and cache entries. For symlinks and metadata it prints descriptive lines, for example `~/.x: metadata mode 0600 uid 1000 gid 1000 -> mode 0640`. It summarizes binary files. A missing file whose wanted content is empty shows only the two header lines, `--- /dev/null` and `+++ b/<dest>`. It can print secrets. Exit 0, 1 or 4.
+`diff` uses the same plan as `apply`. It prints unified diffs for copies and cache entries. When a regular file is in the way of a link, it prints "~/.x: regular file; would link to …" and the diff of your file against the content behind the link ("regular file with the same content" when they are equal). An edited cache entry behind that link is a second diff, with the name `~/.x (cache entry)`. For other symlinks and for metadata it prints descriptive lines, for example `~/.x: metadata mode 0600 uid 1000 gid 1000 -> mode 0640`. It summarizes binary files. A missing file whose wanted content is empty shows only the two header lines, `--- /dev/null` and `+++ b/<dest>`. It can print secrets. Exit 0, 1 or 4.
 
 `diff` reads the content of a file only when its hash differs from the wanted one. It shows content up to 1 MiB. When the current file or the wanted content is larger, it prints one line with both sizes instead, for example "~/.big: differ (0 → 2097152 bytes); too large to show". A missing file counts as 0 bytes.
 

@@ -394,3 +394,37 @@ fn control_characters_in_names_are_escaped() {
     );
     assert!(arg.stderr.contains(r"'no\nsuch' does not match"), "{arg:?}");
 }
+
+/// A file in the way of a link: the difference to the content behind the link.
+#[test]
+fn diff_compares_a_file_in_the_way_of_a_link() {
+    let fx = Fixture::new();
+    fx.write("file", "same line\nrepo line\n");
+    fx.write("equal", "e\n");
+    fx.write("bin", "new\0\n");
+    fx.write("t.tmpl", "rendered\n");
+    fx.write_home("file", "same line\nmy line\n");
+    fx.write_home("equal", "e\n");
+    fx.write_home("bin", "old\0\n");
+    fx.write_home("t", "own\n");
+    let out = fx.run(&["diff"]);
+    assert_eq!(out.code, 1, "{out:?}");
+    for part in [
+        "~/file: regular file; would link to ",
+        "--- a/~/file\n+++ b/~/file\n@@ -1,2 +1,2 @@\n same line\n-my line\n+repo line\n",
+        "~/equal: regular file with the same content; would link to ",
+        "Binary files a/~/bin and b/~/bin differ\n",
+        "--- a/~/t\n+++ b/~/t\n@@ -1 +1 @@\n-own\n+rendered\n",
+    ] {
+        assert!(out.stdout.contains(part), "{part:?} in {out:?}");
+    }
+    assert!(!out.stdout.contains("a/~/equal"), "{out:?}");
+    assert!(
+        !out.stdout.contains("/dev/null"),
+        "the new cache entry adds nothing: {out:?}"
+    );
+
+    let json: serde_json::Value = serde_json::from_str(&fx.run(&["diff", "--json"]).stdout).unwrap();
+    let bin = json["items"].as_array().unwrap().iter().find(|i| i["source"] == "bin");
+    assert_eq!(bin.unwrap()["binary"], true, "{json}");
+}
