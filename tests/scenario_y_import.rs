@@ -5,7 +5,7 @@ mod common;
 
 use common::*;
 use std::fs;
-use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::Path;
 
 /// A repository with `config`; the working directory is HOME, outside it.
@@ -257,7 +257,7 @@ fn each_refused_path_changes_nothing() {
         Refusal {
             config: "[[files]]\nsource = \"x\"\n",
             setup: home_file,
-            text: "rustow.toml deploys it as copy",
+            text: "is registered as a copy",
             ..PLAIN
         },
         Refusal {
@@ -358,4 +358,120 @@ fn a_state_file_of_rustow_is_refused() {
     let out = fx.run_env(&["import", "state/rustow/x"], &env);
     assert_eq!(out.code, 2, "{out:?}");
     assert!(out.stderr.contains("the state directory of rustow"), "{out:?}");
+}
+
+/// The registrations of the state file: `files` (copies) or `links`.
+fn registered(fx: &Fixture, list: &str) -> Vec<String> {
+    let paths = fx.state_json()[list].as_array().cloned().unwrap_or_default();
+    paths.iter().map(|p| p.as_str().unwrap().to_owned()).collect()
+}
+
+fn inode(path: &Path) -> u64 {
+    fs::symlink_metadata(path).unwrap().ino()
+}
+
+#[test]
+fn a_copy_leaves_the_original_in_place() {
+    let fx = repo("");
+    let original = fx.write_home("app.json", "{}\n");
+    set_mode(&original, 0o640);
+    let before = inode(&original);
+    let out = fx.ok(&["import", "--copy", "app.json"]);
+    assert!(out.stdout.contains("(copy): original left in place"), "{out:?}");
+    assert_eq!((inode(&original), mode(&original)), (before, 0o640));
+    assert_eq!(registered(&fx, "files"), ["app.json"]);
+    assert!(
+        out.stderr
+            .contains("app.json: a copy is registered on this machine only"),
+        "{out:?}"
+    );
+    let entry = "\n[[files]]\nsource = \"app.json\"\nmode = \"0640\"\n";
+    assert!(out.stderr.contains(entry), "{out:?}");
+    fx.ok(&["status"]);
+}
+
+/// The entry that the notice prints is valid configuration.
+#[test]
+fn a_listed_copy_needs_no_registration() {
+    let fx = repo("[[files]]\nsource = \"app.json\"\nmode = \"0640\"\n");
+    set_mode(&fx.write_home("app.json", "{}\n"), 0o640);
+    let out = fx.ok(&["import", "--copy", "app.json"]);
+    assert!(registered(&fx, "files").is_empty());
+    assert!(!out.stderr.contains("registered on this machine"), "{out:?}");
+    fx.ok(&["status"]);
+}
+
+#[test]
+fn copy_mode_copies_by_default_and_links_on_request() {
+    let fx = repo("[defaults]\nmode = \"copy\"\n");
+    let copy = fx.write_home("a", "a\n");
+    let link = fx.write_home("b", "b\n");
+    fx.ok(&["import", "a"]);
+    assert!(is_regular(&copy));
+    assert_eq!(registered(&fx, "files"), ["a"]);
+    fx.ok(&["import", "--link", "b"]);
+    assert_eq!(registered(&fx, "links"), ["b"]);
+    fx.ok(&["apply"]);
+    assert!(is_symlink(&link) && is_regular(&copy));
+}
+
+/// The fixture's sudo fails, so a run that needs it fails too.
+#[test]
+fn a_system_file_becomes_a_copy_without_sudo() {
+    let fx = repo("");
+    let original = write_file(&fx.root_path("etc/app.conf"), "a\n");
+    let before = inode(&original);
+    let etc = original.parent().unwrap();
+    set_mode(etc, 0o555);
+    let out = fx.run(&["import", original.to_str().unwrap()]);
+    let status = fx.run(&["status"]);
+    set_mode(etc, 0o755);
+    assert_eq!((out.code, status.code), (0, 0), "{out:?}\n{status:?}");
+    assert_eq!(read(&fx.repo.join("rustowroot/etc/app.conf")), "a\n");
+    assert_eq!(inode(&original), before);
+    assert_eq!(registered(&fx, "files"), ["rustowroot/etc/app.conf"]);
+}
+
+#[test]
+fn a_system_file_cannot_be_a_link() {
+    let fx = repo("");
+    let original = write_file(&fx.root_path("etc/x"), "x\n");
+    let args = ["--link", original.to_str().unwrap()];
+    refused(&fx, &args, 2, "system files deploy only as copies");
+}
+
+#[test]
+fn a_path_outside_both_targets_is_refused() {
+    let fx = repo("");
+    let outside = write_file(&fx.base.join("x"), "x\n");
+    refused(&fx, &[outside.to_str().unwrap()], 2, "is not below");
+}
+
+#[test]
+fn a_private_file_gives_a_notice_without_its_content() {
+    let fx = repo("");
+    let original = fx.write_home(".netrc", "s3cret\n");
+    set_mode(&original, 0o600);
+    let out = fx.ok(&["import", "-n", ".netrc"]);
+    assert!(out.stderr.contains("others cannot read the original"), "{out:?}");
+    let out = fx.ok(&["import", ".netrc"]);
+    assert!(out.stderr.contains("others cannot read the original"), "{out:?}");
+    assert!(out.stderr.contains("`rustow enc .netrc`"), "{out:?}");
+    assert!(!out.stderr.contains("s3cret") && !out.stdout.contains("s3cret"));
+    assert_eq!(mode(&fx.repo.join(".netrc")), 0o600);
+}
+
+#[test]
+fn quiet_prints_no_notice() {
+    let fx = repo("");
+    set_mode(&fx.write_home(".netrc", "s3cret\n"), 0o600);
+    let out = fx.ok(&["import", "-q", "--copy", ".netrc"]);
+    assert_eq!((out.stdout.as_str(), out.stderr.as_str()), ("", ""));
+}
+
+#[test]
+fn link_and_copy_exclude_each_other() {
+    let fx = repo("");
+    fx.write_home("x", "x\n");
+    refused(&fx, &["--link", "--copy", "x"], 2, "cannot be used with");
 }

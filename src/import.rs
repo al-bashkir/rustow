@@ -11,19 +11,44 @@ use std::path::{Path, PathBuf};
 use nix::unistd::geteuid;
 
 use crate::cli::ImportArgs;
+use crate::config::DefaultMode;
 use crate::error::{Error, Result};
 use crate::execute::{Action, ItemReport};
 use crate::fsops::{self, FileMeta};
 use crate::hash::Hash;
-use crate::ignore::IGNORE_FILE;
+use crate::ignore::{IGNORE_FILE, ROOT_DIR};
 use crate::paths::{RelPath, Scope, normalize};
 use crate::plan;
 use crate::repo::{Context, Env};
+use crate::report::shown;
 use crate::source::{self, Discovery, Mode, Source};
-use crate::state::State;
+use crate::state::{Registration, State};
 
 const REPLACED: &str = "original replaced by a link";
 const IN_PLACE: &str = "original left in place";
+
+/// What an import makes of the original.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Link,
+    Copy,
+}
+
+/// The kind that the flags ask for, else the one that the scope and
+/// `defaults.mode` give. A system file is always a copy.
+fn kind(args: &ImportArgs, scope: Scope, default: DefaultMode) -> Result<Kind> {
+    match (args.link, args.copy, scope) {
+        (true, _, Scope::Root) => Err(Error::Usage(
+            "system files deploy only as copies; import them without --link".into(),
+        )),
+        (true, _, Scope::Home) => Ok(Kind::Link),
+        (_, true, _) | (_, _, Scope::Root) => Ok(Kind::Copy),
+        _ => Ok(match default {
+            DefaultMode::Symlink => Kind::Link,
+            DefaultMode::Copy => Kind::Copy,
+        }),
+    }
+}
 
 /// One file to import, checked.
 pub struct Import {
@@ -33,7 +58,7 @@ pub struct Import {
     from: PathBuf,
     hash: Hash,
     len: u64,
-    /// Mode of the repository copy.
+    /// Mode of the original.
     mode: u32,
     /// The repository copy is there already, with the same content: an
     /// earlier import wrote it and did not finish.
@@ -58,7 +83,12 @@ pub fn check(ctx: &Context, env: &Env, state: &State, discovery: &Discovery, arg
             batch.done.push(report);
             continue;
         }
-        let import = check_file(ctx, scope, rel, dest)?;
+        let kind = kind(args, scope, ctx.config.defaults.mode)?;
+        let path = match scope {
+            Scope::Home => rel,
+            Scope::Root => RelPath::parse(ROOT_DIR)?.join(&rel),
+        };
+        let import = check_file(ctx, kind, scope, path, dest)?;
         if batch.imports.iter().all(|i| i.source.path != import.source.path) {
             batch.imports.push(import);
         }
@@ -95,9 +125,6 @@ fn locate(ctx: &Context, env: &Env, arg: &Path) -> Result<(Scope, RelPath)> {
         .into_iter()
         .find_map(|(path, base, scope)| Some((scope, path.strip_prefix(base?).ok()?)))
         .ok_or_else(|| usage("is not below the home target or the root target"))?;
-    if scope == Scope::Root {
-        return Err(usage("is a system file; system files cannot be links"));
-    }
     let rel = rel.to_str().ok_or_else(|| usage("is not valid UTF-8"))?;
     let rel = RelPath::parse(rel)?;
     // `..` after a symlink names another file than the written path does.
@@ -127,9 +154,9 @@ fn imported(state: &State, dest: &Path) -> Option<ItemReport> {
 }
 
 /// Checks the original `from` and the source `path` that it becomes.
-fn check_file(ctx: &Context, scope: Scope, path: RelPath, from: PathBuf) -> Result<Import> {
+fn check_file(ctx: &Context, kind: Kind, scope: Scope, path: RelPath, from: PathBuf) -> Result<Import> {
     let (hash, len, mode) = check_original(scope, &from)?;
-    let source = check_source(ctx, scope, &path, &from)?;
+    let source = check_source(ctx, kind, scope, &path, &from)?;
     let copy = ctx.root.join(path.as_path());
     let exists = fsops::hash_file(&copy).is_ok_and(|(there, _)| there == hash);
     if !exists && fs::symlink_metadata(&copy).is_ok() {
@@ -142,8 +169,7 @@ fn check_file(ctx: &Context, scope: Scope, path: RelPath, from: PathBuf) -> Resu
         from,
         hash,
         len,
-        // The trust rule accepts no source that others can write.
-        mode: mode & 0o755,
+        mode,
         exists,
     })
 }
@@ -174,7 +200,7 @@ fn owner_allowed(uid: u32, scope: Scope, me: u32) -> bool {
 }
 
 /// The source at the repository path `path`, which must deploy back to `dest`.
-fn check_source(ctx: &Context, scope: Scope, path: &RelPath, dest: &Path) -> Result<Source> {
+fn check_source(ctx: &Context, kind: Kind, scope: Scope, path: &RelPath, dest: &Path) -> Result<Source> {
     let refused = |why: String| Error::Usage(format!("'{path}' {why}"));
     if ctx.ignore.is_reserved(path, false) {
         return Err(refused("is reserved by rustow and is never deployed".into()));
@@ -184,16 +210,17 @@ fn check_source(ctx: &Context, scope: Scope, path: &RelPath, dest: &Path) -> Res
         return Err(refused(format!("is ignored by {by}")));
     }
     let elsewhere = |why: String| refused(format!("would not deploy back to {}: {why}", dest.display()));
-    let source = source::classify(path, &ctx.config).map_err(elsewhere)?;
+    let mut config = ctx.config.clone();
+    if kind == Kind::Copy {
+        config.added_files.insert(path.clone());
+    }
+    let source = source::classify(path, &config).map_err(elsewhere)?;
     if source.scope != scope || ctx.dest_path(&source) != dest {
         let to = ctx.dest_path(&source);
         return Err(elsewhere(format!("it would deploy to {}", to.display())));
     }
-    if source.mode != Mode::Link {
-        return Err(refused(format!(
-            "is not a link: rustow.toml deploys it as {}",
-            source.mode.label()
-        )));
+    if kind == Kind::Link && source.mode != Mode::Link {
+        return Err(refused("is registered as a copy; import it with --copy".into()));
     }
     check_parents(ctx, path)?;
     Ok(source)
@@ -250,12 +277,52 @@ fn write_copy(ctx: &Context, import: &Import) -> Result<()> {
     }
     let (mut from, _) = fsops::open_regular(&import.from)?;
     let meta = FileMeta {
-        mode: Some(import.mode),
+        // The trust rule accepts no source that others can write.
+        mode: Some(import.mode & 0o755),
         ..FileMeta::default()
     };
     let temp = fsops::temp_name(&[&dir.path])?;
     let want = (&import.hash, import.len);
     dir.write(OsStr::new(path.file_name()), &temp, &mut from, want, meta, false)
+}
+
+/// Registers the copies on this machine, as `rustow file add` does, unless
+/// `rustow.toml` lists them. In copy mode, a link needs a registration too,
+/// as for `rustow link <path>`.
+pub fn register(ctx: &mut Context, state: &mut State, batch: &Batch) {
+    for Source { path, mode, .. } in batch.imports.iter().map(|i| &i.source) {
+        let kind = match mode {
+            Mode::FileCopy(_) if !ctx.config.files.contains_key(path) => Registration::Copy,
+            Mode::Link if ctx.config.defaults.mode == DefaultMode::Copy => Registration::Link,
+            _ => continue,
+        };
+        state.registrations.insert(path.clone(), kind);
+    }
+    ctx.config.added_files = state.copies();
+}
+
+/// What the user must know about the imported files, ready to print.
+pub fn notices(ctx: &Context, batch: &Batch) -> Vec<String> {
+    let registered =
+        |i: &&Import| matches!(i.source.mode, Mode::FileCopy(_)) && !ctx.config.files.contains_key(&i.source.path);
+    let copies = batch.imports.iter().filter(registered).map(|i| {
+        let path = i.source.path.as_str();
+        format!(
+            "{}: a copy is registered on this machine only; for other machines, add this to rustow.toml:\n\
+             [[files]]\nsource = {}\nmode = \"{:04o}\"",
+            shown(path),
+            shown(&toml_edit::Value::from(path).to_string()),
+            i.mode
+        )
+    });
+    let private = batch.imports.iter().filter(|i| i.mode & 0o004 == 0).map(|i| {
+        let path = shown(i.source.path.as_str());
+        format!(
+            "{path}: others cannot read the original, but the repository holds it as plaintext; \
+             run `rustow enc {path}` before you commit it"
+        )
+    });
+    copies.chain(private).collect()
 }
 
 /// What a dry run shows: no plan is possible before the copies exist.
@@ -304,6 +371,30 @@ mod tests {
             (33, Scope::Root, false),
         ] {
             assert_eq!(owner_allowed(uid, scope, me), allowed, "{uid} {scope:?}");
+        }
+    }
+
+    #[test]
+    fn the_flag_then_the_scope_then_the_default_mode_choose_the_kind() {
+        use DefaultMode as D;
+        let args = |link, copy| ImportArgs {
+            link,
+            copy,
+            paths: Vec::new(),
+        };
+        for (link, copy, scope, default, want) in [
+            (false, false, Scope::Home, D::Symlink, Some(Kind::Link)),
+            (false, false, Scope::Home, D::Copy, Some(Kind::Copy)),
+            (false, false, Scope::Root, D::Symlink, Some(Kind::Copy)),
+            (false, false, Scope::Root, D::Copy, Some(Kind::Copy)),
+            (true, false, Scope::Home, D::Symlink, Some(Kind::Link)),
+            (true, false, Scope::Home, D::Copy, Some(Kind::Link)),
+            (true, false, Scope::Root, D::Symlink, None),
+            (false, true, Scope::Home, D::Symlink, Some(Kind::Copy)),
+            (false, true, Scope::Root, D::Symlink, Some(Kind::Copy)),
+        ] {
+            let got = kind(&args(link, copy), scope, default).ok();
+            assert_eq!(got, want, "{link} {copy} {scope:?} {default:?}");
         }
     }
 }

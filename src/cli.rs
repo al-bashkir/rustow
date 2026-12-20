@@ -403,6 +403,12 @@ pub struct Paths {
 
 #[derive(Debug, Args)]
 pub struct ImportArgs {
+    /// Replace each original with a symlink (the default, unless defaults.mode = "copy")
+    #[arg(long, group = "kind")]
+    pub link: bool,
+    /// Keep each original in place as a copy (the default for system files)
+    #[arg(long, group = "kind")]
+    pub copy: bool,
     /// Existing files, relative to the current directory
     #[arg(value_name = "PATH", required = true, value_hint = clap::ValueHint::FilePath)]
     pub paths: Vec<PathBuf>,

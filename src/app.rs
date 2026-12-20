@@ -464,21 +464,26 @@ fn import_cmd(g: &Global, env: &Env, p: &mut Printer, a: &ImportArgs) -> Result<
     let mut state = ctx.load_state()?;
     let discovery = ctx.discover()?;
     let batch = import::check(&ctx, env, &state, &discovery, a)?;
-    if g.dry_run {
+    let notices = import::notices(&ctx, &batch);
+    let code = if g.dry_run {
         p.items(&import::predicted(&ctx, batch), RunKind::DryRun);
-        return Ok(0);
-    }
-    let mut items = import_files(&ctx, &mut state, &batch)?;
-    items.extend(batch.done);
-    finish(&ctx, &mut state, held.as_ref(), p, &items)
+        0
+    } else {
+        let mut items = import_files(&mut ctx, &mut state, &batch)?;
+        items.extend(batch.done);
+        finish(&ctx, &mut state, held.as_ref(), p, &items)?
+    };
+    notices.iter().for_each(|n| p.shown_notice(n));
+    Ok(code)
 }
 
-fn import_files(ctx: &Context, state: &mut State, batch: &import::Batch) -> Result<Vec<ItemReport>> {
+fn import_files(ctx: &mut Context, state: &mut State, batch: &import::Batch) -> Result<Vec<ItemReport>> {
     let paths: Vec<String> = batch.imports.iter().map(|i| i.source.path.to_string()).collect();
     if paths.is_empty() {
         return Ok(Vec::new()); // No path would select every source.
     }
     import::write(ctx, batch)?;
+    import::register(ctx, state, batch);
     let discovery = ctx.discover()?;
     let mut plan = plan::build(ctx, &discovery, &ctx.select(&discovery, &paths)?, state, true)?;
     plan.replace_identical();
