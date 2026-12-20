@@ -26,7 +26,7 @@ To ignore paths on some hosts only, use the `ignore` list of a [`[[global_rules]
 rustow always excludes these. A `!` pattern or an explicit path cannot re-include them.
 
 - `.git` at any depth.
-- `.gitignore`, `rustow.toml` and `.rustowignore` in the repository root.
+- `.gitignore`, `rustow.toml`, `rustow.local.toml` and `.rustowignore` in the repository root.
 - The `.rustowcache/` subtree.
 - A cache or state directory that the configuration puts inside the repository. See [cache and state directories](configuration.md#cache-and-state-directories).
 - A file named `rustowroot` in the repository root. A file `sub/rustowroot` deploys.

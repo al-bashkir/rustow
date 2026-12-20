@@ -21,23 +21,23 @@ The other tools change over time. This page was written in November 2026 from th
 
 "Yes" means built in. "No" means not built in. "Partly" has a note below the table.
 
-| Feature                   | rustow                        | Stow               | chezmoi            | dotter           | yadm                        | Tuckr             |
-| ------------------------- | ----------------------------- | ------------------ | ------------------ | ---------------- | --------------------------- | ----------------- |
-| Language                  | Rust                          | Perl               | Go                 | Rust             | Bash                        | Rust              |
-| Linux and macOS           | Yes                           | Yes                | Yes                | Yes              | Yes                         | Yes               |
-| Windows                   | No                            | No                 | Yes                | Yes              | Yes                         | Yes               |
-| Deploys files as          | Links (default) or copies     | Links              | Copies (or links)  | Links or copies  | Files in place              | Links             |
-| Config file needed        | No (optional)                 | No                 | No (optional)      | Yes              | No (optional)               | No                |
-| Templates                 | Yes (MiniJinja)               | No                 | Yes (Go templates) | Yes (Handlebars) | Yes (built-in, ESH, Jinja)  | No                |
-| Different files per host  | Templates, `[[global_rules]]` | Separate packages  | Templates          | Variables        | Alternate files `##`        | Groups per OS     |
-| Encryption of files       | age, GnuPG                    | No                 | age, GnuPG, others | No               | GnuPG, OpenSSL, others      | Experimental      |
-| Password manager support  | No                            | No                 | Yes                | No               | No                          | No                |
-| Files outside `$HOME`     | Yes, `rustowroot/` with sudo  | Yes (manual)       | Not the main use   | Any target path  | Not the main use            | Yes (`^` prefix)  |
-| Import an existing file   | Yes, `import`                 | Partly (`--adopt`) | Yes, `add`         | No               | Yes, `add` (stays in place) | Yes, `push`       |
-| Show changes before apply | Yes, `--dry-run` and `diff`   | Yes (`-n`)         | Yes, `diff`        | Yes, `-d`        | Yes, via Git                | Yes, `status`     |
-| Records what it deployed  | Yes, state file               | No                 | Yes                | Yes, cache       | Git                         | Yes, checks links |
-| Conflict handling         | Skip, abort, backup, force    | Abort              | Prompt             | Skip or force    | Git rules                   | Not stated        |
-| Run scripts and hooks     | No                            | No                 | Yes                | Yes              | Yes (bootstrap, hooks)      | Yes (hooks)       |
+| Feature                   | rustow                                    | Stow               | chezmoi            | dotter           | yadm                        | Tuckr             |
+| ------------------------- | ----------------------------------------- | ------------------ | ------------------ | ---------------- | --------------------------- | ----------------- |
+| Language                  | Rust                                      | Perl               | Go                 | Rust             | Bash                        | Rust              |
+| Linux and macOS           | Yes                                       | Yes                | Yes                | Yes              | Yes                         | Yes               |
+| Windows                   | No                                        | No                 | Yes                | Yes              | Yes                         | Yes               |
+| Deploys files as          | Links (default) or copies                 | Links              | Copies (or links)  | Links or copies  | Files in place              | Links             |
+| Config file needed        | No (optional)                             | No                 | No (optional)      | Yes              | No (optional)               | No                |
+| Templates                 | Yes (MiniJinja)                           | No                 | Yes (Go templates) | Yes (Handlebars) | Yes (built-in, ESH, Jinja)  | No                |
+| Different files per host  | Templates, `[[global_rules]]`, local file | Separate packages  | Templates          | Variables        | Alternate files `##`        | Groups per OS     |
+| Encryption of files       | age, GnuPG                                | No                 | age, GnuPG, others | No               | GnuPG, OpenSSL, others      | Experimental      |
+| Password manager support  | No                                        | No                 | Yes                | No               | No                          | No                |
+| Files outside `$HOME`     | Yes, `rustowroot/` with sudo              | Yes (manual)       | Not the main use   | Any target path  | Not the main use            | Yes (`^` prefix)  |
+| Import an existing file   | Yes, `import`                             | Partly (`--adopt`) | Yes, `add`         | No               | Yes, `add` (stays in place) | Yes, `push`       |
+| Show changes before apply | Yes, `--dry-run` and `diff`               | Yes (`-n`)         | Yes, `diff`        | Yes, `-d`        | Yes, via Git                | Yes, `status`     |
+| Records what it deployed  | Yes, state file                           | No                 | Yes                | Yes, cache       | Git                         | Yes, checks links |
+| Conflict handling         | Skip, abort, backup, force                | Abort              | Prompt             | Skip or force    | Git rules                   | Not stated        |
+| Run scripts and hooks     | No                                        | No                 | Yes                | Yes              | Yes (bootstrap, hooks)      | Yes (hooks)       |
 
 Notes:
 
@@ -67,7 +67,7 @@ rustow takes templates, encryption and state from chezmoi. The differences:
 
 - **Names.** chezmoi encodes attributes in file names: `dot_`, `private_`, `executable_`. rustow keeps the real names. It reads only the suffixes `.tmpl`, `.age` and `.gpg`, and the metadata in `rustow.toml` or in a template header.
 - **Links.** chezmoi copies by default. rustow links by default, so an edit in `~/.bashrc` is an edit in the repository at once. Set `mode = "copy"` for the chezmoi way.
-- **Templates.** chezmoi uses Go templates with many functions. rustow uses MiniJinja with variables from `rustow.toml` and facts about the machine. rustow cannot read a password manager.
+- **Templates.** chezmoi uses Go templates with many functions. rustow uses MiniJinja with variables from `rustow.toml`, from a local file that Git ignores, and facts about the machine. rustow cannot read a password manager.
 - **Scope.** chezmoi does more: Windows, password managers, external archives, run-once scripts, and a larger community. rustow does less, and tries to do it with fewer surprises.
 
 ### dotter
@@ -85,7 +85,7 @@ dotter and rustow are both small Rust tools with templates and links. The differ
 yadm is a thin layer on Git. rustow is a deploy tool.
 
 - **Where files live.** yadm keeps the real files in `$HOME`. Its bare Git directory is in `~/.local/share/yadm`. rustow keeps a normal repository and deploys from it. You can check the repository out anywhere and rustow can undo its work.
-- **Per-host files.** yadm uses alternate files with a `##` suffix. rustow uses templates and `[[global_rules]]`.
+- **Per-host files.** yadm uses alternate files with a `##` suffix, chosen by facts such as the distribution or a class. rustow has the same facts in templates and `[[global_rules]]`.
 - **Bootstrap.** yadm can run a bootstrap script. rustow has no scripts.
 - **Safety.** yadm gives you Git, with all of its power and all of its sharp edges. rustow plans, checks and reports before it changes a file.
 

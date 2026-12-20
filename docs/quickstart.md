@@ -99,6 +99,8 @@ Set the values in `rustow.toml`:
 user_name = "Ada Lovelace"
 ```
 
+A value for this machine only, for example a work address, goes into [`rustow.local.toml`](configuration.md#local-file). Git ignores that file.
+
 `rustow apply` now renders `.gitconfig.tmpl` to `~/.gitconfig`. See [templates](templates.md).
 
 ### A secret

@@ -144,7 +144,7 @@ See [encryption](encryption.md).
 
 ## `[vars]`
 
-Free-form values. Templates read them as `vars.<name>`. Tables and lists are allowed. A matching [`[[global_rules]]`](#global_rules) entry can change them for one host.
+Free-form values. Templates read them as `vars.<name>`. Tables and lists are allowed. A matching [`[[global_rules]]`](#global_rules) entry can change them for some hosts, and the [local file](#local-file) for one machine.
 
 ## `[[files]]`
 
@@ -278,7 +278,7 @@ ignore = ["/.gitconfig"]
 
 A rule changes `[vars]` and the ignore rules on some hosts only.
 
-- **Conditions:** `os`, `arch`, `family`, `hostname` and `username`. They have the same values as the [template variables](templates.md#variables). Each value is an exact string. A rule matches when all its conditions are true. A rule must have at least one condition.
+- **Conditions:** `os`, `arch`, `family`, `hostname`, `username`, `distro` and `class`. They have the same values as the [template variables](templates.md#variables). Each value is an exact string. A rule matches when all its conditions are true. A rule must have at least one condition.
 - **`vars`:** a table. A matching rule merges it over `[vars]`. Tables merge key by key. Any other value replaces the old value. Keys that the rule does not set keep their value. When two matching rules set the same key, the lower rule in the file wins. In the example, on the host `work`, `vars.git.name` stays `"Alice"` and `vars.git.email` becomes `"asmith@work.example"`.
 - **`ignore`:** a list of patterns in [ignore](ignore.md) syntax. A matching rule adds them to `.rustowignore`. Each rule works alone: a `!` pattern in a rule cannot re-include a path that `.rustowignore` or another rule ignores. rustow checks the patterns of every rule, also of rules that do not match this host. All rules together may have at most 10000 patterns; more is a configuration error (exit 2).
 
@@ -290,6 +290,31 @@ A path that a matching rule ignores is not for this host:
 - If it was deployed before, `status` shows it as UNWANTED, for example "UNWANTED ~/.gitconfig <- .gitconfig (link): ignored by [[global_rules]] #2 (hostname == "work"); `rustow apply` removes it". `rustow apply` removes the destination and its record, as `rustow undeploy` does. A destination that changed since rustow deployed it stays, and `apply` reports a conflict. When the rule stops matching, `apply` deploys it again. When another source now deploys to the same path, for example with a [`destination`](#destination), it is not UNWANTED: `apply` deploys that source there.
 
 A rule without conditions, an unknown key or a bad pattern is a configuration error (exit 2). The message names the rule by its number in the file, from 1. It never shows a `vars` value.
+
+## Local file
+
+`<repo>/rustow.local.toml` holds the values of one machine. It is optional, and it must not be in Git. `rustow init` adds it to `.gitignore` and `.rustowignore`. You create the file yourself.
+
+```toml
+class = "work"
+
+[vars.git]
+email = "alice@work.example"
+```
+
+| Key      | Default | Meaning                                                                                                                                                            |
+| -------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `class`  | `""`    | A name for this kind of machine, one string. It is the [template variable](templates.md#variables) `class` and a condition of [`[[global_rules]]`](#global_rules). |
+| `[vars]` | none    | Variables of this machine.                                                                                                                                         |
+
+rustow merges the variables in this order: `[vars]` in `rustow.toml`, then each matching `[[global_rules]]` entry, then `[vars]` in the local file. Tables merge key by key. For any other value, the last one wins.
+
+- The file needs no `version`. An unknown key is a configuration error. The rules for `rustow.toml` at the top of this page apply: a regular file or a symlink to one, the size limit, and errors without values. The messages start with `rustow.local.toml:`.
+- rustow never deploys the file. No pattern, path argument or `import` changes that.
+- When the file exists and `.gitignore` in the repository does not exclude it, rustow prints: "note: Git does not ignore rustow.local.toml; run `rustow init` to add it to .gitignore".
+- The file can change system files. It must pass the [trust rule](security.md#trust-rule), as `rustow.toml` must.
+
+`rustow doctor` shows the class, the distribution and whether the file exists. It never shows the variables.
 
 ## Deployment modes
 

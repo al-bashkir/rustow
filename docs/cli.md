@@ -255,7 +255,7 @@ When the source and the destination both changed, `diff` prints "<dest>: conflic
 
 `check` is offline. It checks the configuration, ignore rules, registrations, collisions, the `owner` and `group` names of `[[files]]` entries, template rules and template meta blocks, and the [trust](security.md#trust-rule) of the sources of system files. It renders plaintext templates, and reports a plaintext template that is not valid UTF-8, as `apply` does. It never decrypts. Exit 0, 1 or 2. It prints a warning for each [skipped source](#skipped-sources). A warning is not a problem and does not change the exit code. Exception: a mistake in a template [meta block](templates.md#meta-block) is a problem. `check --json` prints `sources`, `problems` and `warnings`.
 
-`doctor` checks the repository, the configuration, the safety of cache and state directories, target writability, privileges, the owner of the backup directories, temporary files that an interrupted run left, age identity files, the GnuPG home and `gpg` in `PATH`. It exits with 1 on any failure.
+`doctor` shows the operating system, the distribution and the [class](configuration.md#local-file) of the machine. It checks the repository, the configuration, the safety of cache and state directories, target writability, privileges, the owner of the backup directories, temporary files that an interrupted run left, age identity files, the GnuPG home and `gpg` in `PATH`. It exits with 1 on any failure.
 
 - Each directory under `<state_dir>/backups` that another user owns gets a "backups" warning: a backup into it fails. The warning gives the command that gives it back to you, for example "give it back with `sudo chown -R 1000 -- <path>`".
 

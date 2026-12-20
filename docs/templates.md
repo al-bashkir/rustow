@@ -5,7 +5,7 @@ A template is a source file whose name ends in the template extension (default `
 ## In short
 
 - Name the file `something.tmpl`. Write `{{ vars.name }}` for your own values and `{% if os == "macos" %}…{% endif %}` for conditions.
-- Set your values in `[vars]` in `rustow.toml`. The built-in variables are `os`, `hostname`, `username` and more (see [Variables](#variables)).
+- Set your values in `[vars]` in `rustow.toml`. Put values of one machine in the [local file](configuration.md#local-file). The built-in variables are `os`, `distro`, `class`, `hostname` and more (see [Variables](#variables)).
 - An undefined variable is an error, so a typo never gives an empty value.
 - Run `rustow check` to render the templates offline. Run `rustow diff` to see what would change.
 - By default the result is a symlink to a cache file. To set the mode or the owner, use a `[[template_rules]]` entry or a [meta block](#meta-block). Then the result is a copy.
@@ -55,16 +55,16 @@ color = {{ vars.color }}
 
 The meta block is the group of `meta.` lines at the start of the file. It stops at the first line that is not a meta line. rustow reads it and removes it before rendering, so it is never in the output. A line has this form: `{%` or `{%-`, then `meta.<key>`, then `=` or `==`, then a value in double quotes or a whole number, then `%}` or `-%}`. Spaces between the parts and a CRLF line end are allowed. A `meta.` line lower in the file is not part of the block: MiniJinja reports it as a syntax error.
 
-| Key                                            | Form         | Meaning                                                                         |
-| ---------------------------------------------- | ------------ | ------------------------------------------------------------------------------- |
-| `mode`                                         | `= "0600"`   | File mode. The same rules as `mode` in `[[template_rules]]`.                    |
-| `uid`                                          | `= 1001`     | Owner, by numeric id.                                                           |
-| `owner`                                        | `= "name"`   | Owner, by name. The same as `owner` in `[[template_rules]]`.                    |
-| `gid`                                          | `= 1001`     | Group, by numeric id.                                                           |
-| `group`                                        | `= "name"`   | Group, by name.                                                                 |
-| `type`                                         | `= "link"`   | Deploy as `template+link`. `= "copy"`: deploy as `template+copy`.               |
-| `destination`                                  | `= "path"`   | The path of the deployed file. See [destination](configuration.md#destination). |
-| `os`, `arch`, `family`, `hostname`, `username` | `== "value"` | Condition. Compared with the [variable](#variables) of the same name.           |
+| Key                                                               | Form         | Meaning                                                                         |
+| ----------------------------------------------------------------- | ------------ | ------------------------------------------------------------------------------- |
+| `mode`                                                            | `= "0600"`   | File mode. The same rules as `mode` in `[[template_rules]]`.                    |
+| `uid`                                                             | `= 1001`     | Owner, by numeric id.                                                           |
+| `owner`                                                           | `= "name"`   | Owner, by name. The same as `owner` in `[[template_rules]]`.                    |
+| `gid`                                                             | `= 1001`     | Group, by numeric id.                                                           |
+| `group`                                                           | `= "name"`   | Group, by name.                                                                 |
+| `type`                                                            | `= "link"`   | Deploy as `template+link`. `= "copy"`: deploy as `template+copy`.               |
+| `destination`                                                     | `= "path"`   | The path of the deployed file. See [destination](configuration.md#destination). |
+| `os`, `arch`, `family`, `hostname`, `username`, `distro`, `class` | `== "value"` | Condition. Compared with the [variable](#variables) of the same name.           |
 
 - **Settings** (`mode`, `uid`, `owner`, `gid`, `group`) make the template deploy as `template+copy` with that metadata. A template must not have both a type or settings in its meta block and a `[[template_rules]]` entry that sets `mode`, `owner` or `group`. If it has both, rustow skips it with a warning: "set metadata either in the template meta block or in [[template_rules]], not both". A meta block with conditions only can have a rule. Only root can give a home file to another user, or to a group that you are not in: run as another user, `apply` fails on such a template with "set owner of <path>: Operation not permitted", and `status` shows the same ERROR.
 - **Type** `"copy"` without settings makes a copy with no explicit metadata: a new copy gets 0644, and an update keeps the mode of the file (unless another user owns it, see [system files](system-files.md)). Type `"link"` makes a link also with `defaults.mode = "copy"`. A link has no mode, owner or group: `meta.type = "link"` together with `mode`, `uid`, `owner`, `gid` or `group` is a mistake. A system template under `rustowroot/` cannot be a link: there `meta.type = "link"` is a mistake too. Without `meta.type`, the template deploys as the sections above say. When a copy that rustow deployed becomes a link, `apply` reports a conflict (exit 3), because the copy can hold your edits. `apply --force` replaces it with the link.
@@ -88,16 +88,18 @@ The meta block is the group of `meta.` lines at the start of the file. It stops 
 
 ## Variables
 
-| Name         | Value                                                                           |
-| ------------ | ------------------------------------------------------------------------------- |
-| `os`         | `"linux"` or `"macos"`                                                          |
-| `arch`       | CPU architecture                                                                |
-| `family`     | `"unix"`                                                                        |
-| `hostname`   | Host name                                                                       |
-| `username`   | User name                                                                       |
-| `uid`, `gid` | Numeric ids                                                                     |
-| `home_dir`   | The home target                                                                 |
-| `vars`       | Values from `[vars]`, after [`[[global_rules]]`](configuration.md#global_rules) |
+| Name         | Value                                                                                                                             |
+| ------------ | --------------------------------------------------------------------------------------------------------------------------------- |
+| `os`         | `"linux"` or `"macos"`                                                                                                            |
+| `arch`       | CPU architecture                                                                                                                  |
+| `family`     | `"unix"`                                                                                                                          |
+| `hostname`   | Host name                                                                                                                         |
+| `username`   | User name                                                                                                                         |
+| `distro`     | `ID` from `/etc/os-release`, else from `/usr/lib/os-release`, for example `"fedora"` or `"ubuntu"`. `""` on macOS                 |
+| `class`      | `class` from the [local file](configuration.md#local-file). `""` when it is not set                                               |
+| `uid`, `gid` | Numeric ids                                                                                                                       |
+| `home_dir`   | The home target                                                                                                                   |
+| `vars`       | Values from `[vars]`, after [`[[global_rules]]`](configuration.md#global_rules) and the [local file](configuration.md#local-file) |
 
 ## Rules of the engine
 
@@ -130,7 +132,7 @@ A `template+link` goes to `<cache>/rendered/<repo-id>/<scope-id>/<dest>`, and th
 rustow renders each selected template again on every run that plans it: `apply`, `template apply`, `status` and `diff`. The output changes when one of these changes:
 
 - The template file. For an encrypted template, this is the decrypted text.
-- A value in `[vars]`.
+- A value in `[vars]`, also one from a `[[global_rules]]` entry or the local file.
 - A built-in variable, for example `hostname`, `uid` or `home_dir`.
 
 rustow compares the hash of the new output with the cache entry. It writes the cache entry only when the content is different. Unchanged output is not rewritten. A `template+copy` destination follows the same rule: rustow compares the output with the destination and the state.

@@ -63,7 +63,7 @@ The state records a destination whose source a matching `[[global_rules]]` entry
 
 ## Exit code 2: configuration
 
-Read the message. A TOML error gives the line, the column and the key path: `rustow.toml: line L, column C, key <path>: <message>`. Common causes: missing `version = 1`, an unknown key, a bad mode string, a template `mode` without owner read (0400).
+Read the message. A TOML error gives the file, the line, the column and the key path: `rustow.toml: line L, column C, key <path>: <message>`. Common causes: missing `version = 1`, an unknown key, a bad mode string, a template `mode` without owner read (0400).
 
 - "holds 'X', which is not rustow's": a configured in-repository `cache_dir` or `state_dir` holds a file that rustow did not write. Move the file, or choose another directory.
 - "is reserved by rustow and is never deployed": the path is reserved, for example a name that starts with `.rustow-tmp-`.

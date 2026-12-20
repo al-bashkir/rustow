@@ -23,7 +23,7 @@ Path arguments of commands are relative to the repository. They are never relati
 
 - Creates a minimal `rustow.toml` with `version = 1` and `cache_dir`.
 - If `rustow.toml` exists, adds only a missing `version = 1` at the top. Comments and CRLF line ends stay. rustow rejects a malformed file and other versions.
-- Appends `/.rustowcache/` to `.gitignore` and `.rustowignore`. It also appends in-repository cache and state directories. It does this only when the rules of that file do not already exclude the directory. If a later negation re-includes the directory, init repairs it once.
+- Appends `/.rustowcache/` and `/rustow.local.toml` (the [local file](configuration.md#local-file), which init does not create) to `.gitignore` and `.rustowignore`. It also appends in-repository cache and state directories. It does this only when the rules of that file do not already exclude the path. If a later negation re-includes the path, init repairs it once.
 - Escapes `\`, `*`, `?` and `[` in these entries with a backslash. For `cache_dir = "c[1]"` the entry is `/c\[1]/`.
 - Handles a missing final newline and CRLF.
 - Creates the cache directory with mode 0700, or tightens it to 0700.
