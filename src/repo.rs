@@ -107,10 +107,7 @@ impl Context {
         let home = canonical_dir(&env.home, "HOME")?;
         let root = find_root(opts, env, &mut notices, false)?;
         check_root(&root)?;
-        let local = load_local(&root, &mut notices)?;
-        let host = Host::current(local.class);
-        let mut config = Config::load(&root)?;
-        config.apply_host(&host, &local.vars);
+        let (config, host) = load_config(&root, &mut notices)?;
         let (home_target, root_target) = resolve_targets(opts, env, &root, &config, &home)?;
 
         let InternalDirs {
@@ -310,13 +307,16 @@ fn moved_notices(state_dir: &Path, repo_id: &str) -> Vec<String> {
         .collect()
 }
 
-/// The local file of `root` (empty when there is none), with a notice when Git would commit it.
-fn load_local(root: &Path, notices: &mut Vec<String>) -> Result<Local> {
-    let Some(local) = Local::load(root)? else {
-        return Ok(Local::default());
-    };
-    notices.extend(leak_notice(root));
-    Ok(local)
+/// The configuration of `root` for this host, with the values of the local
+/// file, and a notice when Git would commit that file.
+fn load_config(root: &Path, notices: &mut Vec<String>) -> Result<(Config, Host)> {
+    let local = Local::load(root)?;
+    notices.extend(local.as_ref().and_then(|_| leak_notice(root)));
+    let local = local.unwrap_or_default();
+    let host = Host::current(local.class);
+    let mut config = Config::load(root)?;
+    config.apply_host(&host, &local.vars);
+    Ok((config, host))
 }
 
 /// A notice when Git would commit the local file, which can hold private
