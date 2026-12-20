@@ -21,23 +21,23 @@ The other tools change over time. This page was written in November 2026 from th
 
 "Yes" means built in. "No" means not built in. "Partly" has a note below the table.
 
-| Feature                   | rustow                        | Stow               | chezmoi            | dotter                      | yadm                       | Tuckr             |
-| ------------------------- | ----------------------------- | ------------------ | ------------------ | --------------------------- | -------------------------- | ----------------- |
-| Language                  | Rust                          | Perl               | Go                 | Rust                        | Bash                       | Rust              |
-| Linux and macOS           | Yes                           | Yes                | Yes                | Yes                         | Yes                        | Yes               |
-| Windows                   | No                            | No                 | Yes                | Yes                         | Yes                        | Yes               |
-| Deploys files as          | Links (default) or copies     | Links              | Copies (or links)  | Links or copies             | Files in place             | Links             |
-| Config file needed        | No (optional)                 | No                 | No (optional)      | Yes                         | No (optional)              | No                |
-| Templates                 | Yes (MiniJinja)               | No                 | Yes (Go templates) | Yes (Handlebars)            | Yes (built-in, ESH, Jinja) | No                |
-| Different files per host  | Templates, `[[global_rules]]` | Separate packages  | Templates          | Variables                   | Alternate files `##`       | Groups per OS     |
-| Encryption of files       | age, GnuPG                    | No                 | age, GnuPG, others | No                          | GnuPG, OpenSSL, others     | Experimental      |
-| Password manager support  | No                            | No                 | Yes                | No                          | No                         | No                |
-| Files outside `$HOME`     | Yes, `rustowroot/` with sudo  | Yes (manual)       | Not the main use   | Any target path             | Not the main use           | Yes (`^` prefix)  |
-| Import an existing file   | Yes, `import`                 | Partly (`--adopt`) | Yes, `add`         | Yes, `add` (stays in place) | No                         | Yes, `push`       |
-| Show changes before apply | Yes, `--dry-run` and `diff`   | Yes (`-n`)         | Yes, `diff`        | Yes, `-d`                   | Yes, via Git               | Yes, `status`     |
-| Records what it deployed  | Yes, state file               | No                 | Yes                | Yes, cache                  | Git                        | Yes, checks links |
-| Conflict handling         | Skip, abort, backup, force    | Abort              | Prompt             | Skip or force               | Git rules                  | Not stated        |
-| Run scripts and hooks     | No                            | No                 | Yes                | Yes                         | Yes (bootstrap, hooks)     | Yes (hooks)       |
+| Feature                   | rustow                        | Stow               | chezmoi            | dotter           | yadm                        | Tuckr             |
+| ------------------------- | ----------------------------- | ------------------ | ------------------ | ---------------- | --------------------------- | ----------------- |
+| Language                  | Rust                          | Perl               | Go                 | Rust             | Bash                        | Rust              |
+| Linux and macOS           | Yes                           | Yes                | Yes                | Yes              | Yes                         | Yes               |
+| Windows                   | No                            | No                 | Yes                | Yes              | Yes                         | Yes               |
+| Deploys files as          | Links (default) or copies     | Links              | Copies (or links)  | Links or copies  | Files in place              | Links             |
+| Config file needed        | No (optional)                 | No                 | No (optional)      | Yes              | No (optional)               | No                |
+| Templates                 | Yes (MiniJinja)               | No                 | Yes (Go templates) | Yes (Handlebars) | Yes (built-in, ESH, Jinja)  | No                |
+| Different files per host  | Templates, `[[global_rules]]` | Separate packages  | Templates          | Variables        | Alternate files `##`        | Groups per OS     |
+| Encryption of files       | age, GnuPG                    | No                 | age, GnuPG, others | No               | GnuPG, OpenSSL, others      | Experimental      |
+| Password manager support  | No                            | No                 | Yes                | No               | No                          | No                |
+| Files outside `$HOME`     | Yes, `rustowroot/` with sudo  | Yes (manual)       | Not the main use   | Any target path  | Not the main use            | Yes (`^` prefix)  |
+| Import an existing file   | Yes, `import`                 | Partly (`--adopt`) | Yes, `add`         | No               | Yes, `add` (stays in place) | Yes, `push`       |
+| Show changes before apply | Yes, `--dry-run` and `diff`   | Yes (`-n`)         | Yes, `diff`        | Yes, `-d`        | Yes, via Git                | Yes, `status`     |
+| Records what it deployed  | Yes, state file               | No                 | Yes                | Yes, cache       | Git                         | Yes, checks links |
+| Conflict handling         | Skip, abort, backup, force    | Abort              | Prompt             | Skip or force    | Git rules                   | Not stated        |
+| Run scripts and hooks     | No                            | No                 | Yes                | Yes              | Yes (bootstrap, hooks)      | Yes (hooks)       |
 
 Notes:
 

@@ -70,7 +70,7 @@ Read the message. A TOML error gives the line, the column and the key path: `rus
 - ".rustow.toml is the old name of rustow.toml": rustow 0.1 used `.rustow.toml` and `.rustowroot/`. Rename them with `git mv .rustow.toml rustow.toml` and `git mv .rustowroot rustowroot`. Every command stops until you do.
 - "source '<path>': <reason>": a path argument names a skipped source. The reason is the same as in the warning (see below). Fix the source, or give another path.
 - "'<path>' would not deploy back to <file>: …" (`import`): the name or `rustow.toml` gives the repository file another destination or mode. A name that ends in `.age`, `.gpg` or `.tmpl` loses that suffix when it deploys. Rename the file, or change the entry in `rustow.toml`.
-- "'<path>' is not a template as it is: …" (`import --template`): the file contains `{{`, `{%` or `{#`, or it is not UTF-8 text. Import it without `--template`. Then rename it in the repository to `<name>.tmpl`, escape that text and run `rustow apply`.
+- "'<path>' is not a template as it is: …" (`import --template`): the file contains `{{`, `{%` or `{#`, or it is not UTF-8 text. Import it without `--template`. Then rename it in the repository to `<name>.tmpl`, escape that text and run `rustow apply`. For an executable file, also add `{%- meta.mode = "0755" %}` as the first line, because a rendered file does not keep the mode of the template.
 
 ## Warnings: skipped sources
 
