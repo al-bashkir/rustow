@@ -13,9 +13,8 @@ use crate::state::State;
 /// One answer to a question.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Answer {
-    Resolve(Policy),
-    /// The same policy for all that follow.
-    ResolveAll(Policy),
+    /// The policy, and whether it holds for all that follow.
+    Resolve(Policy, bool),
     Diff,
     Quit,
     Unknown,
@@ -24,12 +23,12 @@ enum Answer {
 impl Answer {
     fn parse(line: &str) -> Answer {
         match line.trim() {
-            "" | "s" | "skip" => Answer::Resolve(Policy::Skip),
-            "b" | "backup" => Answer::Resolve(Policy::Backup),
-            "o" | "overwrite" => Answer::Resolve(Policy::Overwrite),
-            "S" => Answer::ResolveAll(Policy::Skip),
-            "B" => Answer::ResolveAll(Policy::Backup),
-            "O" => Answer::ResolveAll(Policy::Overwrite),
+            "" | "s" | "skip" => Answer::Resolve(Policy::Skip, false),
+            "b" | "backup" => Answer::Resolve(Policy::Backup, false),
+            "o" | "overwrite" => Answer::Resolve(Policy::Overwrite, false),
+            "S" => Answer::Resolve(Policy::Skip, true),
+            "B" => Answer::Resolve(Policy::Backup, true),
+            "O" => Answer::Resolve(Policy::Overwrite, true),
             "d" | "diff" => Answer::Diff,
             "q" | "quit" => Answer::Quit,
             _ => Answer::Unknown,
@@ -91,8 +90,7 @@ fn answer(
             .and_then(|()| out.flush())
             .ctx(|| "write the question".into())?;
         match read_answer(input)? {
-            Answer::Resolve(policy) => return Ok(Some((policy, false))),
-            Answer::ResolveAll(policy) => return Ok(Some((policy, true))),
+            Answer::Resolve(policy, for_all) => return Ok(Some((policy, for_all))),
             Answer::Quit => return Ok(None),
             Answer::Diff => {
                 let text = inspect::item_diff(item, state.entries.get(&item.dest), printer);
@@ -146,15 +144,15 @@ mod tests {
 
     #[test]
     fn only_a_capital_letter_answers_for_all() {
-        use Answer::{Diff, Quit, Resolve, ResolveAll, Unknown};
+        use Answer::{Diff, Quit, Resolve, Unknown};
         for (line, want) in [
-            ("\n", Resolve(Policy::Skip)),
-            ("s\n", Resolve(Policy::Skip)),
-            ("b\r\n", Resolve(Policy::Backup)),
-            (" overwrite \n", Resolve(Policy::Overwrite)),
-            ("S\n", ResolveAll(Policy::Skip)),
-            ("B\n", ResolveAll(Policy::Backup)),
-            ("O", ResolveAll(Policy::Overwrite)),
+            ("\n", Resolve(Policy::Skip, false)),
+            ("s\n", Resolve(Policy::Skip, false)),
+            ("b\r\n", Resolve(Policy::Backup, false)),
+            (" overwrite \n", Resolve(Policy::Overwrite, false)),
+            ("S\n", Resolve(Policy::Skip, true)),
+            ("B\n", Resolve(Policy::Backup, true)),
+            ("O", Resolve(Policy::Overwrite, true)),
             ("d\n", Diff),
             ("q\n", Quit),
             ("y\n", Unknown),

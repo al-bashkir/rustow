@@ -543,7 +543,7 @@ fn stops(dry_run: bool, policy: Policy, plan: &Plan, removing: &[ItemReport]) ->
     dry_run || (policy == Policy::Abort && blocked())
 }
 
-/// Prints what each item of `plan` would do under `policy`, then `others`
+/// Prints what each item of `plan` would do, then `others`
 /// (predicted removals and orphans), for a dry run or a run that the abort
 /// policy stopped, and gives the exit code.
 fn unrun(plan: &Plan, others: Vec<ItemReport>, dry_run: bool, printer: &Printer) -> i32 {
