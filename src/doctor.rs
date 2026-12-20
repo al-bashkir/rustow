@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use nix::unistd::{AccessFlags, access, geteuid};
 use serde_json::json;
 
+use crate::config::LOCAL_FILE;
 use crate::crypto;
 use crate::error::Result;
 use crate::fsops::TEMP_PREFIX;
@@ -50,6 +51,21 @@ fn line(c: &Check, printer: &Printer) -> String {
     )
 }
 
+/// The facts that differ between machines, and whether a local file exists.
+/// Never a variable of it.
+fn machine(ctx: &Context) -> Check {
+    let host = &ctx.host;
+    let local = match ctx.root.join(LOCAL_FILE).exists() {
+        true => format!("{LOCAL_FILE} found"),
+        false => format!("no {LOCAL_FILE}"),
+    };
+    let detail = format!(
+        "os \"{}\", distro \"{}\", class \"{}\" ({local})",
+        host.os, host.distro, host.class
+    );
+    check("info", "machine", detail)
+}
+
 /// Prints one line per check; exit 1 when any check fails.
 pub fn doctor(ctx: &Context, printer: &Printer) -> Result<i32> {
     let uid = geteuid().as_raw();
@@ -59,6 +75,7 @@ pub fn doctor(ctx: &Context, printer: &Printer) -> Result<i32> {
             true => check("ok", "config", "rustow.toml found"),
             false => check("warn", "config", "no rustow.toml; defaults apply (run `rustow init`)"),
         },
+        machine(ctx),
         private_dir("cache", &ctx.cache_dir, uid),
         private_dir("state", &ctx.state_dir, uid),
         writable("target", &ctx.home_target, "fail"),

@@ -12,7 +12,7 @@ use nix::unistd::geteuid;
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
-use crate::config::{Backend, Metadata, Owner};
+use crate::config::{Backend, CONFIG_FILE, LOCAL_FILE, Metadata, Owner};
 use crate::error::{Error, Result};
 use crate::fsops::{self, DirId, FileMeta, Observed, ParentState};
 use crate::hash::Hash;
@@ -866,11 +866,13 @@ fn unsafe_cache(want: &Want, target: &Path) -> Option<&'static str> {
 /// repository: the trust rule of link targets (`fsops::trust_cache`), for
 /// the current user, on `rustow.toml`, which decides the destination,
 /// metadata and `[vars]` of system files and which ones a
-/// `[[global_rules]]` entry removes, and on `.rustowignore`, which
-/// decides which system sources exist. `None` when both pass.
+/// `[[global_rules]]` entry removes, on `rustow.local.toml`, which decides
+/// the class and the last word on `[vars]`, and on `.rustowignore`, which
+/// decides which system sources exist. `None` when all pass. A missing
+/// file passes when nobody else can create it.
 fn untrusted_config(ctx: &Context) -> Option<String> {
     let me = geteuid().as_raw();
-    [crate::config::CONFIG_FILE, crate::ignore::IGNORE_FILE]
+    [CONFIG_FILE, LOCAL_FILE, crate::ignore::IGNORE_FILE]
         .iter()
         .find_map(|name| fsops::trust_cache(&ctx.root.join(name), me).err())
 }

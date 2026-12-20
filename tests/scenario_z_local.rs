@@ -203,3 +203,66 @@ fn a_local_file_that_git_would_commit_gets_a_note_until_init() {
     let out = fx.ok(&["apply"]);
     assert!(out.stderr.contains(note), "{out:?}");
 }
+
+/// The local file decides the class and the variables of system files. One
+/// that another user can change makes each system item a conflict, for a
+/// deploy and for a removal, as rustow.toml does. Home items deploy.
+#[test]
+fn a_local_file_that_others_can_change_blocks_system_files() {
+    use std::os::unix::fs::PermissionsExt;
+    let fx = Fixture::new();
+    fx.write("rustowroot/etc/old.conf.tmpl", "x\n");
+    fx.ok(&["apply"]);
+    fx.write(
+        "rustow.toml",
+        "version = 1\n[[global_rules]]\nclass = \"work\"\nignore = [\"/rustowroot/etc/old.conf.tmpl\"]\n",
+    );
+    fx.write("rustowroot/etc/app.conf.tmpl", "{{ vars.x }}\n");
+    fx.write(".home.conf", "h\n");
+    let local = fx.write(LOCAL, "class = \"work\"\nvars = { x = 1 }\n");
+    std::fs::set_permissions(&local, std::fs::Permissions::from_mode(0o666)).unwrap();
+    let why = |verb: &str| {
+        format!(
+            "untrusted source: {} is writable by others; another user can change what rustow {verb} as root",
+            local.display()
+        )
+    };
+
+    let out = fx.run(&["apply", "--force"]);
+    assert_eq!(out.code, 3, "{out:?}");
+    assert!(out.stdout.contains(&why("installs")), "{out:?}");
+    assert!(out.stdout.contains(&why("removes")), "{out:?}");
+    assert!(!fx.root_path("etc/app.conf").exists());
+    assert!(fx.root_path("etc/old.conf").exists());
+    assert!(is_symlink(&fx.home_path(".home.conf")), "home items deploy: {out:?}");
+    let check = fx.run(&["check"]);
+    assert_eq!(check.code, 1, "{check:?}");
+    assert!(check.stdout.contains(&why("installs")), "{check:?}");
+
+    std::fs::set_permissions(&local, std::fs::Permissions::from_mode(0o600)).unwrap();
+    fx.ok(&["apply"]);
+    assert_eq!(read(&fx.root_path("etc/app.conf")), "1\n");
+    assert!(!fx.root_path("etc/old.conf").exists());
+}
+
+#[test]
+fn doctor_shows_the_facts_and_no_variable() {
+    let fx = Fixture::new();
+    fx.ok(&["init"]);
+    let out = fx.ok(&["doctor"]);
+    let machine = |class: &str| {
+        let os = std::env::consts::OS;
+        format!("info  machine: os \"{os}\", distro \"{}\", class \"{class}\"", distro())
+    };
+    assert!(
+        out.stdout.contains(&format!("{} (no {LOCAL})\n", machine(""))),
+        "{out:?}"
+    );
+    fx.write(LOCAL, "class = \"work\"\n[vars]\nt = \"S3CRET\"\n");
+    let out = fx.ok(&["doctor"]);
+    assert!(
+        out.stdout.contains(&format!("{} ({LOCAL} found)\n", machine("work"))),
+        "{out:?}"
+    );
+    assert!(!out.stdout.contains("S3CRET"), "{out:?}");
+}
