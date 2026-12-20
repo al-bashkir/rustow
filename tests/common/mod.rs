@@ -120,7 +120,7 @@ impl Fixture {
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped());
         let mut child = cmd.spawn().expect("run rustow");
-        drop(cmd); // the child holds the only slave: a closed terminal ends it
+        drop(cmd); // the child holds the only slave; this process keeps the terminal open
         let mut err = child.stderr.take().unwrap();
         let (mut seen, mut byte) = (Vec::new(), [0u8]);
         while !String::from_utf8_lossy(&seen).contains(until) {

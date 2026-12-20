@@ -91,9 +91,9 @@ fn answer(
             .and_then(|()| out.flush())
             .ctx(|| "write the question".into())?;
         let mut line = Vec::new();
-        let read = input.read_until(b'\n', &mut line);
-        if read.ctx(|| "read the answer".into())? == 0 {
-            return Ok(None); // Ctrl-D
+        input.read_until(b'\n', &mut line).ctx(|| "read the answer".into())?;
+        if !line.ends_with(b"\n") {
+            return Ok(None); // Ctrl-D, also after a letter: only Enter gives an answer.
         }
         match Answer::parse(&String::from_utf8_lossy(&line)) {
             Some(Answer::Resolve(policy)) => return Ok(Some((policy, false))),

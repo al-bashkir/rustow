@@ -159,7 +159,8 @@ fn conflict_of(decision: Decision) -> Option<Conflict> {
 }
 
 /// The conflict of a deploy step (destination first, then cache) with its
-/// detail text, for `apply` and `status`.
+/// detail text, for `apply` and `status`. The text names both when both have one:
+/// the policy holds for both.
 pub fn deploy_conflict(d: &Deploy) -> Option<(Conflict, String)> {
     let dest = conflict_of(d.decision);
     let conflict = dest.or_else(|| d.cache.as_ref().and_then(|c| conflict_of(c.decision)))?;
@@ -167,6 +168,9 @@ pub fn deploy_conflict(d: &Deploy) -> Option<(Conflict, String)> {
     let mut detail = format!("{what}{conflict}");
     if let Some(extra) = &d.detail {
         detail = format!("{detail} ({extra})");
+    }
+    if let Some(also) = dest.and(d.cache.as_ref()).and_then(|c| conflict_of(c.decision)) {
+        detail = format!("{detail}; also the cache entry: {also}");
     }
     Some((conflict, detail))
 }

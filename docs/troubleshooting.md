@@ -9,7 +9,7 @@ A destination exists and rustow did not create it. Under the default policy rust
 1. Run `rustow diff` or `rustow status`.
 2. Move or delete the old file yourself, or run with `--backup`, or `--force`.
 3. `--on-conflict abort` changes nothing when there is a conflict.
-4. `--on-conflict ask` [asks about each conflict](cli.md#ask-about-each-conflict). It can show the difference first.
+4. `--on-conflict ask` [asks about each conflict](cli.md#ask-about-each-conflict). With `d`, it shows first what `rustow diff` shows.
 
 Backups go to `<state_dir>/backups/<repo-id>/...`.
 

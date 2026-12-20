@@ -459,6 +459,9 @@ fn deploy(g: &Global, env: &Env, printer: &mut Printer, a: &DeployArgs, selector
 
 /// Asks on the terminal about each conflict. False when the user quits.
 fn ask_first(plan: &mut Plan, state: &State, printer: &Printer) -> Result<bool> {
+    if STOP.get().is_some_and(|stop| stop.load(Ordering::SeqCst)) {
+        return Ok(true); // The run stops before its first item and says so.
+    }
     let (mut input, mut out) = (std::io::stdin().lock(), std::io::stderr().lock());
     at_prompt(|| crate::ask::ask(plan, state, printer, &mut input, &mut out))
 }

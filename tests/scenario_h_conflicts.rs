@@ -947,3 +947,65 @@ fn a_name_in_a_question_cannot_control_the_terminal() {
         "{out:?}"
     );
 }
+
+/// The answer holds for the destination and for its cache entry, so the
+/// question names both when both were changed.
+#[test]
+fn a_question_names_a_second_conflict_on_the_cache_entry() {
+    let fx = Fixture::new();
+    fx.write(".t.tmpl", "one\n");
+    fx.ok(&["apply"]);
+    let cache = fs::canonicalize(fx.home_path(".t")).unwrap();
+    fs::write(&cache, "cache edit\n").unwrap();
+    fs::remove_file(fx.home_path(".t")).unwrap();
+    fx.write_home(".t", "own file\n");
+    fx.write(".t.tmpl", "two\n");
+    let out = fx.run_tty(&ASK, "b\n");
+    assert_eq!(out.code, 0, "{out:?}");
+    assert!(
+        out.stderr.contains(
+            "destination was modified since rustow last applied it; \
+             also the cache entry: destination was modified since rustow last applied it\n"
+        ),
+        "{out:?}"
+    );
+    assert_eq!(read(&fx.home_path(".t")), "two\n");
+    let mut saved: Vec<String> = walk(&fx.state.join("rustow/backups")).iter().map(|f| read(f)).collect();
+    saved.sort();
+    assert_eq!(saved, ["cache edit\n", "own file\n"]);
+}
+
+/// Ctrl-D after a letter ends the line without Enter: that is no answer.
+#[test]
+fn an_answer_without_enter_changes_nothing() {
+    for input in ["O\u{4}\u{4}", "o\u{4}\u{4}", "b\u{4}\u{4}"] {
+        let fx = three();
+        let out = fx.run_tty(&ASK, input);
+        assert_eq!(out.code, 3, "{input:?}: {out:?}");
+        assert!(out.stderr.contains("cancelled, nothing changed"), "{out:?}");
+        assert_eq!(replaced(&fx), [false, false, false]);
+    }
+}
+
+/// Ctrl-C while rustow plans stops the run: it asks nothing more. The fake
+/// gpg sends the signal, because rustow decrypts while it plans.
+#[test]
+fn a_signal_before_the_questions_stops_the_run() {
+    use std::os::unix::fs::PermissionsExt;
+    let fx = three();
+    fx.write(".s.gpg", "not really encrypted\n");
+    let gpg_home = fx.home_path(".gnupg");
+    fs::create_dir(&gpg_home).unwrap();
+    fs::set_permissions(&gpg_home, fs::Permissions::from_mode(0o700)).unwrap();
+    let gpg = write_file(
+        &fx.base.join("bin/gpg"),
+        "#!/bin/sh\nkill -INT $PPID\nsleep 0.3\nexit 2\n",
+    );
+    fs::set_permissions(&gpg, fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:/usr/bin:/bin", gpg.parent().unwrap().display());
+    let out = fx.run_tty_env(&ASK, "O\n", &[("PATH", &path)]);
+    assert_eq!(out.code, 4, "{out:?}");
+    assert!(!out.stderr.contains("[q]uit"), "{out:?}");
+    assert!(out.stdout.contains("interrupted before"), "{out:?}");
+    assert_eq!(replaced(&fx), [false, false, false]);
+}

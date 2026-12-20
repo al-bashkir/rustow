@@ -76,17 +76,17 @@ conflict 1 of 3: ~/.bashrc  <- .bashrc (link): existing destination is not manag
 [s]kip, [b]ackup, [o]verwrite, [d]iff, [q]uit? (S, B, O: also for all others) [s]
 ```
 
-| Answer        | Effect                                                                               |
-| ------------- | ------------------------------------------------------------------------------------ |
-| `s` or Enter  | Leave this destination.                                                              |
-| `b`           | Move it to the backup directory, then deploy.                                        |
-| `o`           | Replace it.                                                                          |
-| `S`, `B`, `O` | The same answer for this conflict and all that follow.                               |
-| `d`           | Show what `rustow diff` shows for it, then ask again. This can show private content. |
-| `q` or Ctrl-D | Stop. Nothing changed. Exit 3.                                                       |
-| Ctrl-C        | Stop. Nothing changed. Exit 130.                                                     |
+| Answer        | Effect                                                                                                                                                  |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `s` or Enter  | Leave this destination.                                                                                                                                 |
+| `b`           | Move it to the backup directory, then deploy.                                                                                                           |
+| `o`           | Replace it.                                                                                                                                             |
+| `S`, `B`, `O` | The same answer for this conflict and all that follow.                                                                                                  |
+| `d`           | Show what `rustow diff` shows for it, then ask again. For a link over a normal file, this is one line without the content. It can show private content. |
+| `q` or Ctrl-D | Stop. Nothing changed. Exit 3. An answer counts only after Enter.                                                                                       |
+| Ctrl-C        | Stop. Nothing changed. Exit 130.                                                                                                                        |
 
-All questions come before the first change. Other conflicts, for example a directory in the way, get no question, and rustow reports them. If a file changes after its question, that item fails and the file stays.
+When the cache entry behind a link was edited too, the question names it, and the answer holds for both. All questions come before the first change. Other conflicts, for example a directory in the way, get no question, and rustow reports them. The same holds for a system file that you cannot read, when only root can find its change. If a file changes after its question, that item fails and the file stays.
 
 The questions need a terminal on standard input and text output. Without them (or with `--json`), `--on-conflict ask` exits 2 before any change, and `on_conflict = "ask"` in [`[defaults]`](configuration.md#defaults) acts as `skip`. A dry run asks nothing. `import` never asks.
 
