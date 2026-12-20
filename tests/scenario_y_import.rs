@@ -603,3 +603,55 @@ fn a_repeated_template_import_changes_nothing() {
     let out = fx.ok(&["import", "--template", "run", "x"]);
     assert!(out.stdout.contains("0 changed, 2 unchanged"), "{out:?}");
 }
+
+/// A run that was killed made its links but saved no state.
+#[test]
+fn a_repeat_finishes_a_run_that_saved_no_state() {
+    let fx = repo("");
+    for name in ["a", "b", "t"] {
+        fx.write_home(name, "x\n");
+    }
+    fx.ok(&["import", "a"]);
+    fx.ok(&["import", "--template", "t"]);
+    for entry in fs::read_dir(fx.state.join("rustow")).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_some_and(|x| x == "json") {
+            fs::remove_file(path).unwrap();
+        }
+    }
+    let out = fx.ok(&["import", "-n", "a", "b"]);
+    assert!(
+        out.stdout.contains("<- a (link): already a link to the repository"),
+        "{out:?}"
+    );
+    let out = fx.ok(&["import", "a", "b"]);
+    assert!(
+        out.stdout.contains("<- a (link): already a link to the repository"),
+        "{out:?}"
+    );
+    assert!(is_symlink(&fx.home_path("b")));
+    let out = fx.ok(&["import", "--template", "t"]);
+    assert!(!out.stderr.contains("others cannot read"), "{out:?}");
+    let status = fx.ok(&["status"]);
+    assert!(status.stdout.contains("3 ok, 0 need attention"), "{status:?}");
+}
+
+#[test]
+fn another_option_for_an_imported_file_is_refused() {
+    let fx = repo("");
+    fx.write_home("x", "x\n");
+    fx.write_home("t", "t\n");
+    fx.ok(&["import", "x"]);
+    fx.ok(&["import", "--template", "t"]);
+    refused(&fx, &["--copy", "x"], 2, "is imported already as x (link)");
+    refused(&fx, &["--template", "x"], 2, "is imported already as x (link)");
+    refused(
+        &fx,
+        &["--link", "t"],
+        2,
+        "is imported already as t.tmpl (template+link)",
+    );
+    fx.ok(&["import", "--link", "x"]);
+    fx.ok(&["import", "--template", "t"]);
+    fx.ok(&["import", "x", "t"]);
+}

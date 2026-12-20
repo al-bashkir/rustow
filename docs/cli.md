@@ -137,7 +137,7 @@ PATH is a normal file path: absolute, or relative to the current directory. rust
 - `--copy` registers the file on this machine, as `rustow file add` does. A note prints the `[[files]]` entry that the other machines need.
 - `--template` accepts only a file that renders to exactly the same bytes. A file that contains `{{`, `{%` or `{#` is refused: import it without `--template`, rename it and edit it. When the deployed file would lose its mode (an executable file, or a copy whose mode is not 0644), rustow adds a `meta.mode` line at the top, and the original stays as a copy. A `[[template_rules]]` entry with metadata has priority: then rustow adds no line.
 - The copy in the repository keeps the mode of the original, without write access for the group and others.
-- For a file that others cannot read, a note reminds you that the repository now holds it as plaintext. Run `rustow enc` before you commit it.
+- For a file whose mode gives others no read access, a note reminds you that the repository now holds it as plaintext. Run `rustow enc` before you commit it.
 
 rustow checks every path first. When one check fails, it writes nothing:
 
@@ -147,12 +147,12 @@ rustow checks every path first. When one check fails, it writes nothing:
 | 2    | It is in the repository, the cache or the state directory, or it is below neither target.                                  |
 | 2    | It is ignored or reserved, or its name is not valid UTF-8.                                                                 |
 | 2    | It would not deploy back to its place: a name that ends in `.age`, `.gpg` or `.tmpl`, or a `destination` in `rustow.toml`. |
-| 2    | It is registered as a copy and you ask for a link.                                                                         |
+| 2    | It is registered as a copy and you ask for a link, or it is a link already and you ask for another mode.                   |
 | 2    | A directory above it is a symlink or a file in the repository.                                                             |
 | 2    | It belongs to another user (root may own a system file), or it has a setuid, setgid or sticky bit.                         |
 | 3    | The repository has another file at that path, or another source deploys to the same place.                                 |
 
-Then rustow writes the repository copies and deploys these sources as `apply` does. It replaces an original only while its content is the content that rustow deploys, and it does so in one step. When this fails, the original stays, the repository copy stays too, and the exit code is 3 or 4. Run the same command again to finish. A file that is imported already is unchanged.
+Then rustow writes the repository copies and deploys these sources as `apply` does. It replaces an original only while its content is the content that rustow deploys, and it does so in one step. When this fails, the original stays, the repository copy stays too, and the exit code is 3 or 4. Run the same command again to finish. This also works after a run that was killed. A file that is imported already is unchanged. `import` does not change how such a file deploys: an option that asks for another mode gives exit 2.
 
 `import` never edits `rustow.toml`, never runs Git, and never uses sudo to read a file. A dry run makes the checks and shows each file, but it cannot see a problem that only the deployment finds, for example a directory that you cannot write.
 

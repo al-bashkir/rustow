@@ -28,6 +28,7 @@ use crate::template;
 
 const REPLACED: &str = "original replaced by a link";
 const IN_PLACE: &str = "original left in place";
+const LINKED: &str = "already a link to the repository";
 /// The start of the line that keeps the mode of an imported template.
 const MODE_LINE: &str = "{%- meta.mode = \"";
 
@@ -74,6 +75,8 @@ pub struct Import {
     /// The repository copy is there already, with the same content: an
     /// earlier import wrote it and did not finish.
     exists: bool,
+    /// The original is a link to the repository copy already.
+    linked: bool,
 }
 
 /// What `check` accepted.
@@ -90,13 +93,16 @@ pub fn check(ctx: &Context, env: &Env, state: &State, discovery: &Discovery, arg
     for arg in &args.paths {
         let (scope, rel) = locate(ctx, env, arg)?;
         let dest = ctx.target_root(scope).join(rel.as_path());
-        if let Some(report) = imported(state, &dest) {
+        if let Some(report) = imported(state, args, &dest)? {
             batch.done.push(report);
             continue;
         }
         let kind = kind(args, scope, ctx.config.defaults.mode)?;
         let path = repo_path(ctx, kind, scope, rel)?;
-        let import = check_file(ctx, kind, scope, path, dest)?;
+        let import = match check_linked(ctx, kind, scope, &path, &dest)? {
+            Some(import) => import,
+            None => check_file(ctx, kind, scope, path, &dest, dest.clone())?,
+        };
         if batch.imports.iter().all(|i| i.source.path != import.source.path) {
             batch.imports.push(import);
         }
@@ -164,23 +170,57 @@ fn real_path(path: &Path) -> Option<PathBuf> {
     Some(path.parent()?.canonicalize().ok()?.join(path.file_name()?))
 }
 
-/// The report of a file that is rustow's recorded link already.
-fn imported(state: &State, dest: &Path) -> Option<ItemReport> {
-    let record = state.entries.get(dest)?;
-    let link = record.link_target.as_ref()?;
-    (fs::read_link(dest).ok().as_ref() == Some(link)).then(|| ItemReport {
-        source: record.source.clone(),
+/// The report of a file that is rustow's recorded link already. An option
+/// that asks for something else is an error: import would not do it.
+fn imported(state: &State, args: &ImportArgs, dest: &Path) -> Result<Option<ItemReport>> {
+    let Some(record) = state.entries.get(dest) else {
+        return Ok(None);
+    };
+    if record.link_target.is_none() || fs::read_link(dest).ok() != record.link_target {
+        return Ok(None);
+    }
+    let (source, mode) = (record.source.clone(), source::shown_label(&record.mode, record.backend));
+    if args.copy || (args.link && mode != "link") || (args.template && mode != "template+link") {
+        return Err(Error::Usage(format!(
+            "'{}' is imported already as {source} ({mode}); import does not change how a file deploys",
+            dest.display()
+        )));
+    }
+    Ok(Some(ItemReport {
+        source,
         dest: dest.to_path_buf(),
-        mode: source::shown_label(&record.mode, record.backend),
+        mode,
         action: Action::Unchanged,
         detail: Some("already imported".into()),
-    })
+    }))
 }
 
-/// Checks the original `from` and the source `path` that it becomes.
-fn check_file(ctx: &Context, kind: Kind, scope: Scope, path: RelPath, from: PathBuf) -> Result<Import> {
+/// The import of a link to the repository copy that has no record: a run
+/// that ended before it saved the state made it. The planner adopts it.
+fn check_linked(ctx: &Context, kind: Kind, scope: Scope, path: &RelPath, dest: &Path) -> Result<Option<Import>> {
+    let copy = ctx.root.join(path.as_path());
+    let (Ok(target), Ok(meta)) = (dest.canonicalize(), fs::symlink_metadata(&copy)) else {
+        return Ok(None);
+    };
+    let ours = match kind {
+        Kind::Link => target == copy,
+        Kind::Template => target.starts_with(&ctx.cache_dir),
+        Kind::Copy => false,
+    };
+    if !ours {
+        return Ok(None);
+    }
+    let mut import = check_file(ctx, kind, scope, path.clone(), dest, target)?;
+    import.linked = true;
+    // A cache entry is always private; the repository copy has the real mode.
+    import.mode = meta.permissions().mode() & 0o777;
+    Ok(Some(import))
+}
+
+/// Checks the original `from` and the source `path`, which deploys to `dest`.
+fn check_file(ctx: &Context, kind: Kind, scope: Scope, path: RelPath, dest: &Path, from: PathBuf) -> Result<Import> {
     let (mut hash, mut len, mode) = check_original(scope, &from)?;
-    let mut source = check_source(ctx, kind, scope, &path, &from)?;
+    let mut source = check_source(ctx, kind, scope, &path, dest)?;
     let mut text = None;
     if kind == Kind::Template {
         let new = template_text(ctx, scope, &path, &fsops::read_file(&from)?, mode)?;
@@ -209,6 +249,7 @@ fn check_file(ctx: &Context, kind: Kind, scope: Scope, path: RelPath, from: Path
         len,
         mode,
         exists,
+        linked: false,
     })
 }
 
@@ -416,7 +457,14 @@ pub fn predicted(ctx: &Context, batch: Batch) -> Vec<ItemReport> {
         dest: ctx.dest_path(&i.source),
         mode: i.source.mode.shown_label(),
         action: Action::Import,
-        detail: Some(if i.source.mode.is_copy() { IN_PLACE } else { REPLACED }.into()),
+        detail: Some(
+            match (i.linked, i.source.mode.is_copy()) {
+                (true, _) => LINKED,
+                (_, true) => IN_PLACE,
+                _ => REPLACED,
+            }
+            .into(),
+        ),
     });
     new.chain(batch.done).collect()
 }
@@ -425,6 +473,7 @@ pub fn predicted(ctx: &Context, batch: Batch) -> Vec<ItemReport> {
 pub fn report(mut item: ItemReport) -> ItemReport {
     let detail = match item.action {
         Action::Create | Action::Update => REPLACED,
+        Action::Adopt if item.mode.ends_with("link") => LINKED,
         Action::Adopt => IN_PLACE,
         Action::Metadata => "mode or owner changed as rustow.toml says",
         Action::Conflict | Action::Skip | Action::Fail => {
