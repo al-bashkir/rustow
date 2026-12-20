@@ -12,7 +12,7 @@ git init
 rustow init
 ```
 
-`rustow init` writes a small `rustow.toml`. It also adds the private cache to `.gitignore` and `.rustowignore`. It deploys nothing.
+`rustow init` writes a small `rustow.toml`. It also adds the private cache and the [local file](configuration.md#local-file) to `.gitignore` and `.rustowignore`. It deploys nothing.
 
 You can put the repository anywhere. rustow finds it from the current directory, from `--repo DIR` or from `$RUSTOW_REPO`.
 

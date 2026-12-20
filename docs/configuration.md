@@ -310,7 +310,7 @@ email = "alice@work.example"
 rustow merges the variables in this order: `[vars]` in `rustow.toml`, then each matching `[[global_rules]]` entry, then `[vars]` in the local file. Tables merge key by key. For any other value, the last one wins.
 
 - The file needs no `version`. An unknown key is a configuration error. The rules for `rustow.toml` at the top of this page apply: a regular file or a symlink to one, the size limit, and errors without values. The messages start with `rustow.local.toml:`.
-- rustow never deploys the file. No pattern, path argument or `import` changes that.
+- rustow never deploys the file. No pattern, path argument or `import` changes that. If the file is a symlink to another file in the repository, this protects only the symlink: add the other file to `.gitignore` and `.rustowignore` yourself.
 - When the file exists and `.gitignore` in the repository does not exclude it, rustow prints: "note: Git does not ignore rustow.local.toml; run `rustow init` to add it to .gitignore".
 - The file can change system files. It must pass the [trust rule](security.md#trust-rule), as `rustow.toml` must.
 
