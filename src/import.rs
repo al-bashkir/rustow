@@ -15,9 +15,11 @@ use crate::error::{Error, Result};
 use crate::execute::{Action, ItemReport};
 use crate::fsops::{self, FileMeta};
 use crate::hash::Hash;
+use crate::ignore::IGNORE_FILE;
 use crate::paths::{RelPath, Scope, normalize};
+use crate::plan;
 use crate::repo::{Context, Env};
-use crate::source::{self, Source};
+use crate::source::{self, Discovery, Mode, Source};
 use crate::state::State;
 
 const REPLACED: &str = "original replaced by a link";
@@ -47,7 +49,7 @@ pub struct Batch {
 }
 
 /// Checks every path, before anything is written.
-pub fn check(ctx: &Context, env: &Env, state: &State, args: &ImportArgs) -> Result<Batch> {
+pub fn check(ctx: &Context, env: &Env, state: &State, discovery: &Discovery, args: &ImportArgs) -> Result<Batch> {
     let mut batch = Batch::default();
     for arg in &args.paths {
         let (scope, rel) = locate(ctx, env, arg)?;
@@ -56,11 +58,12 @@ pub fn check(ctx: &Context, env: &Env, state: &State, args: &ImportArgs) -> Resu
             batch.done.push(report);
             continue;
         }
-        let import = check_file(ctx, rel, dest)?;
+        let import = check_file(ctx, scope, rel, dest)?;
         if batch.imports.iter().all(|i| i.source.path != import.source.path) {
             batch.imports.push(import);
         }
     }
+    check_collisions(ctx, discovery, &batch.imports)?;
     Ok(batch)
 }
 
@@ -73,6 +76,12 @@ fn locate(ctx: &Context, env: &Env, arg: &Path) -> Result<(Scope, RelPath)> {
     let found = fs::symlink_metadata(&given).map_err(|e| usage(&format!("cannot be imported: {e}")))?;
     let written = normalize(&given);
     let real = real_path(&given).ok_or_else(|| usage("does not name a file"))?;
+    if real.starts_with(&ctx.root) {
+        return Err(usage("is inside the repository already"));
+    }
+    if real.starts_with(&ctx.cache_dir) || real.starts_with(&ctx.state_dir) {
+        return Err(usage("is inside the cache or the state directory of rustow"));
+    }
     // HOME can name the home target through a symlink.
     let home = (ctx.home == ctx.home_target).then(|| normalize(&env.home));
     let bases = [
@@ -117,22 +126,106 @@ fn imported(state: &State, dest: &Path) -> Option<ItemReport> {
     })
 }
 
-/// Checks the original `from`, which will be the source `path`.
-fn check_file(ctx: &Context, path: RelPath, from: PathBuf) -> Result<Import> {
-    let usage = |e: Error| Error::Usage(e.to_string());
-    let (_, meta) = fsops::open_regular(&from).map_err(usage)?;
-    let (hash, len) = fsops::hash_file(&from).map_err(usage)?;
-    let source = source::classify(&path, &ctx.config).map_err(|why| Error::Usage(format!("'{path}': {why}")))?;
+/// Checks the original `from` and the source `path` that it becomes.
+fn check_file(ctx: &Context, scope: Scope, path: RelPath, from: PathBuf) -> Result<Import> {
+    let (hash, len, mode) = check_original(scope, &from)?;
+    let source = check_source(ctx, scope, &path, &from)?;
     let copy = ctx.root.join(path.as_path());
+    let exists = fsops::hash_file(&copy).is_ok_and(|(there, _)| there == hash);
+    if !exists && fs::symlink_metadata(&copy).is_ok() {
+        return Err(Error::Conflict(format!(
+            "{path} already exists with other content in the repository; nothing changed"
+        )));
+    }
     Ok(Import {
         source,
         from,
-        exists: fsops::hash_file(&copy).is_ok_and(|(there, _)| there == hash),
         hash,
         len,
         // The trust rule accepts no source that others can write.
-        mode: meta.permissions().mode() & 0o755,
+        mode: mode & 0o755,
+        exists,
     })
+}
+
+/// Hash, length and mode of the original: a regular file that rustow may replace.
+fn check_original(scope: Scope, from: &Path) -> Result<(Hash, u64, u32)> {
+    let refused = |why: &str| Err(Error::Usage(format!("'{}' {why}", from.display())));
+    let unreadable = |e: Error| Error::Usage(e.to_string());
+    if fs::symlink_metadata(from).is_ok_and(|m| m.is_symlink()) {
+        return refused("is a symlink; import the file that it names");
+    }
+    let (_, meta) = fsops::open_regular(from).map_err(unreadable)?;
+    let mode = meta.permissions().mode();
+    if mode & 0o7000 != 0 {
+        return refused("has a setuid, setgid or sticky bit; rustow never deploys such a file");
+    }
+    if !owner_allowed(meta.uid(), scope, geteuid().as_raw()) {
+        return refused(&format!("belongs to uid {}, not to you", meta.uid()));
+    }
+    let (hash, len) = fsops::hash_file(from).map_err(unreadable)?;
+    Ok((hash, len, mode & 0o777))
+}
+
+/// Your own files, and for system files also those of root: the planner
+/// would rewrite a file of another user, and change its owner.
+fn owner_allowed(uid: u32, scope: Scope, me: u32) -> bool {
+    uid == me || (scope == Scope::Root && uid == 0)
+}
+
+/// The source at the repository path `path`, which must deploy back to `dest`.
+fn check_source(ctx: &Context, scope: Scope, path: &RelPath, dest: &Path) -> Result<Source> {
+    let refused = |why: String| Error::Usage(format!("'{path}' {why}"));
+    if ctx.ignore.is_reserved(path, false) {
+        return Err(refused("is reserved by rustow and is never deployed".into()));
+    }
+    if ctx.ignore.is_ignored(path, false) {
+        let by = ctx.ignore.ignoring_rule(path, false).unwrap_or(IGNORE_FILE);
+        return Err(refused(format!("is ignored by {by}")));
+    }
+    let elsewhere = |why: String| refused(format!("would not deploy back to {}: {why}", dest.display()));
+    let source = source::classify(path, &ctx.config).map_err(elsewhere)?;
+    if source.scope != scope || ctx.dest_path(&source) != dest {
+        let to = ctx.dest_path(&source);
+        return Err(elsewhere(format!("it would deploy to {}", to.display())));
+    }
+    if source.mode != Mode::Link {
+        return Err(refused(format!(
+            "is not a link: rustow.toml deploys it as {}",
+            source.mode.label()
+        )));
+    }
+    check_parents(ctx, path)?;
+    Ok(source)
+}
+
+/// Each directory above `path` that the repository has must be a real one:
+/// a symlink can lead out of the repository.
+fn check_parents(ctx: &Context, path: &RelPath) -> Result<()> {
+    for parent in path.ancestors() {
+        let Ok(meta) = fs::symlink_metadata(ctx.root.join(parent)) else {
+            continue;
+        };
+        if !meta.is_dir() {
+            let what = source::unexpected_kind(meta.file_type()).unwrap_or("a file");
+            return Err(Error::Usage(format!(
+                "'{parent}' in the repository is {what}, not a directory"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Another source must not deploy to the destination of an import.
+fn check_collisions(ctx: &Context, discovery: &Discovery, imports: &[Import]) -> Result<()> {
+    let new = imports.iter().filter(|i| !i.exists).map(|i| &i.source);
+    let sources: Vec<Source> = discovery.sources.iter().chain(new).cloned().collect();
+    let collisions = source::check_collisions(&sources, plan::case_folding(ctx));
+    let ours = |c: &source::Collision| imports.iter().any(|i| c.sources.contains(&i.source.path));
+    match collisions.into_iter().find(ours) {
+        Some(c) => Err(Error::Conflict(format!("{c}; nothing changed"))),
+        None => Ok(()),
+    }
 }
 
 /// Writes the repository copies that are not there yet.
@@ -193,4 +286,24 @@ pub fn report(mut item: ItemReport) -> ItemReport {
     item.action = Action::Import;
     item.detail = Some(detail.into());
     item
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_your_files_and_root_owned_system_files_are_allowed() {
+        let me = 1000;
+        for (uid, scope, allowed) in [
+            (me, Scope::Home, true),
+            (me, Scope::Root, true),
+            (0, Scope::Root, true),
+            (0, Scope::Home, false),
+            (33, Scope::Home, false),
+            (33, Scope::Root, false),
+        ] {
+            assert_eq!(owner_allowed(uid, scope, me), allowed, "{uid} {scope:?}");
+        }
+    }
 }

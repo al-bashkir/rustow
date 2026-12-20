@@ -462,7 +462,8 @@ fn import_cmd(g: &Global, env: &Env, p: &mut Printer, a: &ImportArgs) -> Result<
     let mut ctx = open(g, env, p)?;
     let held = lock_run(&ctx, p, g.dry_run, true)?;
     let mut state = ctx.load_state()?;
-    let batch = import::check(&ctx, env, &state, a)?;
+    let discovery = ctx.discover()?;
+    let batch = import::check(&ctx, env, &state, &discovery, a)?;
     if g.dry_run {
         p.items(&import::predicted(&ctx, batch), RunKind::DryRun);
         return Ok(0);
