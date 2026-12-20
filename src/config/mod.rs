@@ -15,6 +15,9 @@ use crate::template::{Condition, Fact, Host};
 pub mod edit;
 
 pub const CONFIG_FILE: &str = "rustow.toml";
+/// Values of this machine, next to `rustow.toml`. `init` keeps it out of
+/// Git, and it never deploys (`Ignore::is_reserved`).
+pub const LOCAL_FILE: &str = "rustow.local.toml";
 pub const SCHEMA_VERSION: u32 = 1;
 /// The largest `rustow.toml` or `.rustowignore` that rustow reads.
 pub const MAX_FILE_SIZE: u64 = 16 << 20;
@@ -138,6 +141,28 @@ pub struct Encryption {
     pub gpg: GpgConfig,
 }
 
+/// `rustow.local.toml`: the values of this machine.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Local {
+    /// The kind of this machine (`Fact::Class`); empty when not set.
+    pub class: String,
+    pub vars: serde_json::Map<String, serde_json::Value>,
+}
+
+impl Local {
+    /// Loads `<repo>/rustow.local.toml`; `None` when there is none.
+    pub fn load(repo: &Path) -> Result<Option<Local>> {
+        let text = read_config_file(&repo.join(LOCAL_FILE), OFlag::empty())?;
+        text.map(|t| from_toml(LOCAL_FILE, &t)).transpose()
+    }
+}
+
+/// Parses the text of the repository file `file`.
+fn from_toml<T: serde::de::DeserializeOwned>(file: &str, text: &str) -> Result<T> {
+    toml_edit::de::from_str(text).map_err(|e: toml_edit::de::Error| toml_error(file, text, e.message(), e.span()))
+}
+
 /// Validated configuration.
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -146,7 +171,8 @@ pub struct Config {
     pub defaults: Defaults,
     pub template_extension: String,
     pub encryption: Encryption,
-    /// User variables. After `apply_host`, with the matching rules merged in.
+    /// User variables. After `apply_host`, with the matching rules and the
+    /// variables of `rustow.local.toml` merged in.
     pub vars: serde_json::Map<String, serde_json::Value>,
     /// `[[files]]`: sources registered for copy deployment in `rustow.toml`,
     /// with their metadata (empty when the entry sets none).
@@ -227,7 +253,7 @@ impl Config {
 
     /// Parses the text of an existing `rustow.toml`.
     pub fn parse(text: &str) -> Result<Config> {
-        let raw: Raw = toml_edit::de::from_str(text).map_err(|e| toml_error(text, e.message(), e.span()))?;
+        let raw: Raw = from_toml(CONFIG_FILE, text)?;
         check_header(&raw)?;
         let mut config = Config {
             present: true,
@@ -278,11 +304,13 @@ impl Config {
     }
 
     /// Merges the `vars` of each `[[global_rules]]` entry that matches
-    /// `host` over `vars`, in file order: a later rule wins.
-    pub fn apply_host(&mut self, host: &Host) {
+    /// `host` over `vars`, in file order: a later rule wins. `local`, the
+    /// variables of `rustow.local.toml`, wins over all of them.
+    pub fn apply_host(&mut self, host: &Host, local: &serde_json::Map<String, serde_json::Value>) {
         for rule in self.global_rules.iter().filter(|r| r.matches(host)) {
             merge(&mut self.vars, &rule.vars);
         }
+        merge(&mut self.vars, local);
     }
 }
 
@@ -309,13 +337,14 @@ fn parse_global_rules(raw: Vec<RawGlobalRule>) -> Result<Vec<GlobalRule>> {
                 (Fact::Hostname, r.hostname),
                 (Fact::Username, r.username),
                 (Fact::Distro, r.distro),
+                (Fact::Class, r.class),
             ]
             .into_iter()
             .filter_map(|(fact, value)| Some(Condition { fact, value: value? }))
             .collect();
             if conditions.is_empty() {
                 return Err(invalid(&format!(
-                    "[[global_rules]] #{}: set at least one condition: os, arch, family, hostname, username, distro",
+                    "[[global_rules]] #{}: set at least one condition: os, arch, family, hostname, username, distro, class",
                     i + 1
                 )));
             }
@@ -462,11 +491,11 @@ fn invalid(msg: &str) -> Error {
     Error::Config(format!("{CONFIG_FILE}: {msg}"))
 }
 
-/// A TOML error as line, column and key path. Never the source line or a
+/// A TOML error of `file` as line, column and key path. Never the source line or a
 /// value: values, `[vars]` above all, may be secrets (spec §14.4).
-pub(crate) fn toml_error(text: &str, message: &str, span: Option<Range<usize>>) -> Error {
+pub(crate) fn toml_error(file: &str, text: &str, message: &str, span: Option<Range<usize>>) -> Error {
     let Some(span) = span.filter(|s| text.is_char_boundary(s.start)) else {
-        return invalid(&without_value(text, message, None));
+        return Error::Config(format!("{file}: {}", without_value(text, message, None)));
     };
     let before = &text[..span.start];
     let line_start = before.rfind('\n').map_or(0, |i| i + 1);
@@ -474,7 +503,7 @@ pub(crate) fn toml_error(text: &str, message: &str, span: Option<Range<usize>>) 
     let column = before[line_start..].chars().count() + 1;
     let key = key_at(text, span.start, line_start).map_or_else(String::new, |k| format!(", key {k}"));
     let what = without_value(text, message, Some(span));
-    invalid(&format!("line {line}, column {column}{key}: {what}"))
+    Error::Config(format!("{file}: line {line}, column {column}{key}: {what}"))
 }
 
 /// The message minus the value that serde puts after "invalid type:",
@@ -595,6 +624,7 @@ struct RawGlobalRule {
     hostname: Option<String>,
     username: Option<String>,
     distro: Option<String>,
+    class: Option<String>,
     #[serde(default)]
     vars: serde_json::Map<String, serde_json::Value>,
     #[serde(default)]
@@ -1037,7 +1067,7 @@ group = "root"
             (host("home", "al"), "base"),
         ] {
             let mut cfg = Config::parse(text).unwrap();
-            cfg.apply_host(&h);
+            cfg.apply_host(&h, &Default::default());
             assert_eq!(cfg.vars["u"], want, "{h:?}");
         }
         let cfg = Config::parse(text).unwrap();

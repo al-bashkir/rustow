@@ -231,7 +231,7 @@ fn source_values(entry: &mut dyn toml_edit::TableLike) -> Vec<&mut Value> {
 
 fn parse_doc(text: &str) -> Result<DocumentMut> {
     text.parse()
-        .map_err(|e: toml_edit::TomlError| super::toml_error(text, e.message(), e.span()))
+        .map_err(|e: toml_edit::TomlError| super::toml_error(super::CONFIG_FILE, text, e.message(), e.span()))
 }
 
 fn file_table(source: &RelPath) -> Table {

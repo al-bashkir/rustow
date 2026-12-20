@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::config::{CONFIG_FILE, Config};
+use crate::config::{CONFIG_FILE, Config, Local};
 use crate::error::{Error, Result};
 use crate::fsops::{Dir, Walked};
 use crate::hash::Hash;
@@ -104,9 +104,10 @@ impl Context {
         let home = canonical_dir(&env.home, "HOME")?;
         let root = find_root(opts, env, &mut notices, false)?;
         check_root(&root)?;
-        let host = Host::current();
+        let local = Local::load(&root)?.unwrap_or_default();
+        let host = Host::current(local.class);
         let mut config = Config::load(&root)?;
-        config.apply_host(&host);
+        config.apply_host(&host, &local.vars);
         let (home_target, root_target) = resolve_targets(opts, env, &root, &config, &home)?;
 
         let InternalDirs {

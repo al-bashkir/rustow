@@ -24,11 +24,13 @@ pub struct Host {
     pub username: String,
     /// `ID` of os-release (`fedora`, `ubuntu`); empty without one, as on macOS.
     pub distro: String,
+    /// `class` of `rustow.local.toml`; empty when not set.
+    pub class: String,
 }
 
 impl Host {
-    /// The facts that the system gives.
-    pub fn current() -> Host {
+    /// The facts that the system gives, and the class from the local file.
+    pub fn current(class: String) -> Host {
         let username = nix::unistd::User::from_uid(nix::unistd::geteuid())
             .ok()
             .flatten()
@@ -46,6 +48,7 @@ impl Host {
             hostname,
             username,
             distro: distro(),
+            class,
         }
     }
 
@@ -57,6 +60,7 @@ impl Host {
             Fact::Hostname => &self.hostname,
             Fact::Username => &self.username,
             Fact::Distro => &self.distro,
+            Fact::Class => &self.class,
         }
     }
 }
@@ -82,7 +86,7 @@ fn distro_id(text: &str) -> String {
         .to_owned()
 }
 
-/// Template context: built-in platform values plus `vars` from `rustow.toml`.
+/// Template context: the facts of `host`, the user and the merged `vars`.
 pub fn context(vars: &serde_json::Map<String, Value>, host: &Host, home_dir: &Path) -> Value {
     json!({
         "os": host.os,
@@ -91,6 +95,7 @@ pub fn context(vars: &serde_json::Map<String, Value>, host: &Host, home_dir: &Pa
         "hostname": host.hostname,
         "username": host.username,
         "distro": host.distro,
+        "class": host.class,
         "uid": nix::unistd::geteuid().as_raw(),
         "gid": nix::unistd::getegid().as_raw(),
         "home_dir": home_dir.display().to_string(),
@@ -235,6 +240,7 @@ pub enum Fact {
     Hostname,
     Username,
     Distro,
+    Class,
 }
 
 impl Fact {
@@ -246,6 +252,7 @@ impl Fact {
             "hostname" => Fact::Hostname,
             "username" => Fact::Username,
             "distro" => Fact::Distro,
+            "class" => Fact::Class,
             _ => return None,
         })
     }
@@ -258,6 +265,7 @@ impl Fact {
             Fact::Hostname => "hostname",
             Fact::Username => "username",
             Fact::Distro => "distro",
+            Fact::Class => "class",
         }
     }
 }
@@ -789,6 +797,7 @@ mod tests {
     fn context_has_every_fact() {
         let h = Host {
             distro: "fedora".into(),
+            class: "work".into(),
             ..host()
         };
         let c = context(&Default::default(), &h, Path::new("/h"));
@@ -799,6 +808,7 @@ mod tests {
             Fact::Hostname,
             Fact::Username,
             Fact::Distro,
+            Fact::Class,
         ] {
             assert_eq!(c[fact.name()].as_str(), Some(h.get(fact)), "{fact:?}");
             assert_eq!(Fact::parse(fact.name()), Some(fact));
