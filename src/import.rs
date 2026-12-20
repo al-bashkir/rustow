@@ -275,7 +275,7 @@ fn template_text(ctx: &Context, scope: Scope, path: &RelPath, bytes: &[u8], mode
     };
     let content = template::text(path.as_str(), bytes).map_err(|e| refused(&e))?;
     let text = mode_line(ctx, scope, path, mode) + content;
-    let context = template::context(&ctx.config.vars, &ctx.home_target);
+    let context = template::context(&ctx.config.vars, &ctx.host, &ctx.home_target);
     let rendered = template::render_plain(path.as_str(), &text, &context).map_err(|e| refused(&e))?;
     match rendered.as_bytes() == bytes {
         true => Ok(text),

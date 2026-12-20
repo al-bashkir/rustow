@@ -6,23 +6,28 @@ use std::path::Path;
 
 use minijinja::syntax::SyntaxConfig;
 use minijinja::{AutoEscape, Environment, UndefinedBehavior};
+use nix::fcntl::OFlag;
 use serde_json::{Value, json};
 
-use crate::config::{LARGEST_ID, Metadata, Owner, owner_id, parse_destination, parse_mode, parse_owner};
+use crate::config::{LARGEST_ID, MAX_FILE_SIZE, Metadata, Owner, owner_id, parse_destination, parse_mode, parse_owner};
+use crate::fsops;
 use crate::hash::Hash;
 use crate::paths::RelPath;
 
 /// The built-in facts about this machine that templates and meta conditions read.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Host {
     pub os: String,
     pub arch: String,
     pub family: String,
     pub hostname: String,
     pub username: String,
+    /// `ID` of os-release (`fedora`, `ubuntu`); empty without one, as on macOS.
+    pub distro: String,
 }
 
 impl Host {
+    /// The facts that the system gives.
     pub fn current() -> Host {
         let username = nix::unistd::User::from_uid(nix::unistd::geteuid())
             .ok()
@@ -40,6 +45,7 @@ impl Host {
             family: std::env::consts::FAMILY.into(),
             hostname,
             username,
+            distro: distro(),
         }
     }
 
@@ -50,19 +56,41 @@ impl Host {
             Fact::Family => &self.family,
             Fact::Hostname => &self.hostname,
             Fact::Username => &self.username,
+            Fact::Distro => &self.distro,
         }
     }
 }
 
+/// `ID` of `/etc/os-release`, else of `/usr/lib/os-release` (os-release(5)).
+fn distro() -> String {
+    ["/etc/os-release", "/usr/lib/os-release"]
+        .iter()
+        .find_map(|f| fsops::read_limited(Path::new(f), OFlag::empty(), MAX_FILE_SIZE).ok())
+        .map(|bytes| distro_id(&String::from_utf8_lossy(&bytes)))
+        .unwrap_or_default()
+}
+
+/// The value of `ID=` in the text of an os-release file, without its
+/// quotes; empty without one. A shell reads the file, so the last one counts.
+fn distro_id(text: &str) -> String {
+    let value = text.lines().rev().find_map(|l| l.trim().strip_prefix("ID="));
+    let value = value.unwrap_or_default();
+    ['"', '\'']
+        .iter()
+        .find_map(|q| value.strip_prefix(*q)?.strip_suffix(*q))
+        .unwrap_or(value)
+        .to_owned()
+}
+
 /// Template context: built-in platform values plus `vars` from `rustow.toml`.
-pub fn context(vars: &serde_json::Map<String, Value>, home_dir: &Path) -> Value {
-    let host = Host::current();
+pub fn context(vars: &serde_json::Map<String, Value>, host: &Host, home_dir: &Path) -> Value {
     json!({
         "os": host.os,
         "arch": host.arch,
         "family": host.family,
         "hostname": host.hostname,
         "username": host.username,
+        "distro": host.distro,
         "uid": nix::unistd::geteuid().as_raw(),
         "gid": nix::unistd::getegid().as_raw(),
         "home_dir": home_dir.display().to_string(),
@@ -206,6 +234,7 @@ pub enum Fact {
     Family,
     Hostname,
     Username,
+    Distro,
 }
 
 impl Fact {
@@ -216,6 +245,7 @@ impl Fact {
             "family" => Fact::Family,
             "hostname" => Fact::Hostname,
             "username" => Fact::Username,
+            "distro" => Fact::Distro,
             _ => return None,
         })
     }
@@ -227,6 +257,7 @@ impl Fact {
             Fact::Family => "family",
             Fact::Hostname => "hostname",
             Fact::Username => "username",
+            Fact::Distro => "distro",
         }
     }
 }
@@ -454,6 +485,7 @@ mod tests {
             json!({ "editor": "nvim", "git": { "user_name": "Example User" } })
                 .as_object()
                 .unwrap(),
+            &host(),
             Path::new("/home/u"),
         )
     }
@@ -509,7 +541,11 @@ mod tests {
     /// can quote a value stays hidden.
     #[test]
     fn errors_show_a_detail_only_when_it_names_no_value() {
-        let c = context(json!({ "s": "x", "pin": 4711 }).as_object().unwrap(), Path::new("/h"));
+        let c = context(
+            json!({ "s": "x", "pin": 4711 }).as_object().unwrap(),
+            &host(),
+            Path::new("/h"),
+        );
         let e = render("t", "{{ vars.s + 1 }}", &c).unwrap_err();
         assert_eq!(
             e,
@@ -530,7 +566,11 @@ mod tests {
 
     #[test]
     fn nothing_is_escaped() {
-        let c = context(json!({ "v": "<a&\"b\">" }).as_object().unwrap(), Path::new("/h"));
+        let c = context(
+            json!({ "v": "<a&\"b\">" }).as_object().unwrap(),
+            &host(),
+            Path::new("/h"),
+        );
         assert_eq!(render("x.html", "{{ vars.v }}", &c).unwrap(), "<a&\"b\">");
         assert_eq!(render("x.json", "{{ vars.v }}", &c).unwrap(), "<a&\"b\">");
     }
@@ -550,6 +590,7 @@ mod tests {
             family: "unix".into(),
             hostname: "laptop".into(),
             username: "me".into(),
+            ..Host::default()
         }
     }
 
@@ -745,13 +786,37 @@ mod tests {
     }
 
     #[test]
-    fn host_matches_the_context() {
-        let h = Host::current();
-        let c = ctx();
-        assert_eq!(
-            (c["os"].as_str(), c["hostname"].as_str()),
-            (Some(h.os.as_str()), Some(h.hostname.as_str()))
-        );
-        assert_eq!(c["username"].as_str(), Some(h.username.as_str()));
+    fn context_has_every_fact() {
+        let h = Host {
+            distro: "fedora".into(),
+            ..host()
+        };
+        let c = context(&Default::default(), &h, Path::new("/h"));
+        for fact in [
+            Fact::Os,
+            Fact::Arch,
+            Fact::Family,
+            Fact::Hostname,
+            Fact::Username,
+            Fact::Distro,
+        ] {
+            assert_eq!(c[fact.name()].as_str(), Some(h.get(fact)), "{fact:?}");
+            assert_eq!(Fact::parse(fact.name()), Some(fact));
+        }
+    }
+
+    #[test]
+    fn distro_is_the_id_of_os_release() {
+        for (text, want) in [
+            ("NAME=\"Fedora Linux\"\nVERSION_ID=44\nID=fedora\n", "fedora"),
+            ("ID=\"arch\"\n", "arch"),
+            ("ID='opensuse-leap'\r\n", "opensuse-leap"),
+            ("ID=first\nID=last\n", "last"),
+            ("# ID=comment\nVERSION_ID=44\nID_LIKE=debian\n", ""),
+            ("", ""),
+            ("ID=\"\n", "\""),
+        ] {
+            assert_eq!(distro_id(text), want, "{text:?}");
+        }
     }
 }

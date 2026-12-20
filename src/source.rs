@@ -1101,6 +1101,7 @@ mod tests {
             family: "unix".into(),
             hostname: "laptop".into(),
             username: "me".into(),
+            ..Host::default()
         }
     }
 

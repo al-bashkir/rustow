@@ -48,7 +48,7 @@ fn discover_registered(ctx: &Context, paths: &[String]) -> Result<Discovery> {
             config.files.entry(rel).or_default();
         }
     }
-    discover(&ctx.root, &ctx.ignore, &config, &crate::template::Host::current())
+    discover(&ctx.root, &ctx.ignore, &config, &ctx.host)
 }
 
 /// The check of `file add`, also for `state import`: each of `paths` must

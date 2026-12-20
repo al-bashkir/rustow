@@ -214,7 +214,7 @@ fn bad_rules_are_configuration_errors_without_values() {
     for (rule, want) in [
         (
             "ignore = [\"x\"]\n",
-            "[[global_rules]] #1: set at least one condition: os, arch, family, hostname, username",
+            "[[global_rules]] #1: set at least one condition: os, arch, family, hostname, username, distro",
         ),
         ("family = \"unix\"\nhost = \"S3CRET\"\n", "key global_rules[0].host"),
         ("family = \"unix\"\nvars = \"S3CRET\"\n", "key global_rules[0].vars"),

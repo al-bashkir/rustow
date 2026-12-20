@@ -649,7 +649,7 @@ pub fn check(ctx: &Context, printer: &mut Printer) -> Result<i32> {
 /// Why each plaintext template fails as `apply` would render it: not
 /// text, or a render error.
 fn render_problems(ctx: &Context, sources: &[Source]) -> Result<Vec<String>> {
-    let context = template::context(&ctx.config.vars, &ctx.home_target);
+    let context = template::context(&ctx.config.vars, &ctx.host, &ctx.home_target);
     let mut out = Vec::new();
     for s in sources
         .iter()

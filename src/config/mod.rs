@@ -308,13 +308,14 @@ fn parse_global_rules(raw: Vec<RawGlobalRule>) -> Result<Vec<GlobalRule>> {
                 (Fact::Family, r.family),
                 (Fact::Hostname, r.hostname),
                 (Fact::Username, r.username),
+                (Fact::Distro, r.distro),
             ]
             .into_iter()
             .filter_map(|(fact, value)| Some(Condition { fact, value: value? }))
             .collect();
             if conditions.is_empty() {
                 return Err(invalid(&format!(
-                    "[[global_rules]] #{}: set at least one condition: os, arch, family, hostname, username",
+                    "[[global_rules]] #{}: set at least one condition: os, arch, family, hostname, username, distro",
                     i + 1
                 )));
             }
@@ -593,6 +594,7 @@ struct RawGlobalRule {
     family: Option<String>,
     hostname: Option<String>,
     username: Option<String>,
+    distro: Option<String>,
     #[serde(default)]
     vars: serde_json::Map<String, serde_json::Value>,
     #[serde(default)]
@@ -1027,6 +1029,7 @@ group = "root"
             family: "unix".into(),
             hostname: hostname.into(),
             username: username.into(),
+            ..Host::default()
         };
         for (h, want) in [
             (host("work", "al"), "work"),

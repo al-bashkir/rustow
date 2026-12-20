@@ -75,6 +75,8 @@ pub struct Context {
     pub root: PathBuf,
     pub config: Config,
     pub ignore: Ignore,
+    /// The facts that rules, meta conditions and templates read.
+    pub host: Host,
     /// Canonical home of the invoking user (for `~` expansion).
     pub home: PathBuf,
     /// Canonical target for home-scope sources.
@@ -124,6 +126,7 @@ impl Context {
             root,
             config,
             ignore,
+            host,
             home,
             home_target,
             root_target,
@@ -138,7 +141,7 @@ impl Context {
     }
 
     pub fn discover(&self) -> Result<Discovery> {
-        discover(&self.root, &self.ignore, &self.config, &Host::current())
+        discover(&self.root, &self.ignore, &self.config, &self.host)
     }
 
     /// Loads this repository's state. Its `rustow file add` registrations

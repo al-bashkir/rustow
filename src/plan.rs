@@ -1324,7 +1324,7 @@ fn want_template(
     // Encrypted templates are decrypted (and authenticated) before rendering.
     let plaintext = plaintext(backend, source, bytes, ctx)?;
     let text = template::text(source.path.as_str(), &plaintext)?;
-    let context = template::context(&ctx.config.vars, &ctx.home_target);
+    let context = template::context(&ctx.config.vars, &ctx.host, &ctx.home_target);
     // Only plaintext templates have a meta block (it was read at discovery).
     let rendered = match backend {
         Some(_) => template::render(source.path.as_str(), text, &context)?,
