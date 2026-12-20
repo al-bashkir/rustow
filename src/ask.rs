@@ -18,12 +18,12 @@ enum Answer {
     ResolveAll(Policy),
     Diff,
     Quit,
+    Unknown,
 }
 
 impl Answer {
-    /// `None` for an answer that rustow does not know.
-    fn parse(line: &str) -> Option<Answer> {
-        Some(match line.trim() {
+    fn parse(line: &str) -> Answer {
+        match line.trim() {
             "" | "s" | "skip" => Answer::Resolve(Policy::Skip),
             "b" | "backup" => Answer::Resolve(Policy::Backup),
             "o" | "overwrite" => Answer::Resolve(Policy::Overwrite),
@@ -32,8 +32,8 @@ impl Answer {
             "O" => Answer::ResolveAll(Policy::Overwrite),
             "d" | "diff" => Answer::Diff,
             "q" | "quit" => Answer::Quit,
-            _ => return None,
-        })
+            _ => Answer::Unknown,
+        }
     }
 }
 
@@ -90,22 +90,28 @@ fn answer(
         out.write_all(choices(printer).as_bytes())
             .and_then(|()| out.flush())
             .ctx(|| "write the question".into())?;
-        let mut line = Vec::new();
-        input.read_until(b'\n', &mut line).ctx(|| "read the answer".into())?;
-        if !line.ends_with(b"\n") {
-            return Ok(None); // Ctrl-D, also after a letter: only Enter gives an answer.
-        }
-        match Answer::parse(&String::from_utf8_lossy(&line)) {
-            Some(Answer::Resolve(policy)) => return Ok(Some((policy, false))),
-            Some(Answer::ResolveAll(policy)) => return Ok(Some((policy, true))),
-            Some(Answer::Quit) => return Ok(None),
-            Some(Answer::Diff) => {
+        match read_answer(input)? {
+            Answer::Resolve(policy) => return Ok(Some((policy, false))),
+            Answer::ResolveAll(policy) => return Ok(Some((policy, true))),
+            Answer::Quit => return Ok(None),
+            Answer::Diff => {
                 let text = inspect::item_diff(item, state.entries.get(&item.dest), printer);
                 writeln!(out, "{}", text.trim_end_matches('\n')).ctx(|| "write the diff".into())?;
             }
-            None => {}
+            Answer::Unknown => {}
         }
     }
+}
+
+/// The answer on the next line of `input`. Only Enter gives an answer: the end
+/// of the input (Ctrl-D), also after a letter, quits.
+fn read_answer(input: &mut dyn BufRead) -> Result<Answer> {
+    let mut line = Vec::new();
+    input.read_until(b'\n', &mut line).ctx(|| "read the answer".into())?;
+    if !line.ends_with(b"\n") {
+        return Ok(Answer::Quit);
+    }
+    Ok(Answer::parse(&String::from_utf8_lossy(&line)))
 }
 
 fn choices(printer: &Printer) -> String {
@@ -140,20 +146,20 @@ mod tests {
 
     #[test]
     fn only_a_capital_letter_answers_for_all() {
-        use Answer::{Diff, Quit, Resolve, ResolveAll};
+        use Answer::{Diff, Quit, Resolve, ResolveAll, Unknown};
         for (line, want) in [
-            ("\n", Some(Resolve(Policy::Skip))),
-            ("s\n", Some(Resolve(Policy::Skip))),
-            ("b\r\n", Some(Resolve(Policy::Backup))),
-            (" overwrite \n", Some(Resolve(Policy::Overwrite))),
-            ("S\n", Some(ResolveAll(Policy::Skip))),
-            ("B\n", Some(ResolveAll(Policy::Backup))),
-            ("O", Some(ResolveAll(Policy::Overwrite))),
-            ("d\n", Some(Diff)),
-            ("q\n", Some(Quit)),
-            ("y\n", None),
-            ("D\n", None),
-            ("bo\n", None),
+            ("\n", Resolve(Policy::Skip)),
+            ("s\n", Resolve(Policy::Skip)),
+            ("b\r\n", Resolve(Policy::Backup)),
+            (" overwrite \n", Resolve(Policy::Overwrite)),
+            ("S\n", ResolveAll(Policy::Skip)),
+            ("B\n", ResolveAll(Policy::Backup)),
+            ("O", ResolveAll(Policy::Overwrite)),
+            ("d\n", Diff),
+            ("q\n", Quit),
+            ("y\n", Unknown),
+            ("D\n", Unknown),
+            ("bo\n", Unknown),
         ] {
             assert_eq!(Answer::parse(line), want, "{line:?}");
         }

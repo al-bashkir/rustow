@@ -431,23 +431,42 @@ fn deploy(g: &Global, env: &Env, printer: &mut Printer, a: &DeployArgs, selector
     let paths = &a.paths.paths;
     let ctx = open(g, env, printer)?;
     let (policy, ask) = conflict_policy(g, a.conflict.choice(), ctx.config.defaults.on_conflict)?;
+    let mut run = prepare(ctx, printer, paths, selector, (!g.dry_run, true))?;
+    let Prepared {
+        ctx,
+        state,
+        discovery,
+        plan,
+        ..
+    } = &mut run;
+    printer.warn(ctx.skipped(discovery, paths)?);
+    printer.warn(&discovery.rule_warnings);
+    let orphaned = inspect::orphan_reports(ctx, discovery, state, paths, selector)?;
+    let unwanted = plan::plan_unwanted(ctx, discovery, paths, selector, state)?;
+    let removing = execute::predict_removal(&unwanted);
+    plan.set_policy(policy);
+    if stops(g.dry_run, policy, plan, &removing) {
+        let others = removing.into_iter().chain(orphaned).collect();
+        return Ok(unrun(plan, others, g.dry_run, printer));
+    }
+    change(run, unwanted, orphaned, ask, printer)
+}
+
+/// Makes the changes of `deploy`, after the questions when `ask` is set.
+fn change(
+    run: Prepared,
+    unwanted: Vec<plan::Removal>,
+    orphaned: Vec<ItemReport>,
+    ask: bool,
+    printer: &mut Printer,
+) -> Result<i32> {
     let Prepared {
         ctx,
         mut state,
-        discovery,
         mut plan,
         _lock: held,
-    } = prepare(ctx, printer, paths, selector, (!g.dry_run, true))?;
-    printer.warn(ctx.skipped(&discovery, paths)?);
-    printer.warn(&discovery.rule_warnings);
-    let orphaned = inspect::orphan_reports(&ctx, &discovery, &state, paths, selector)?;
-    let unwanted = plan::plan_unwanted(&ctx, &discovery, paths, selector, &state)?;
-    let removing = execute::predict_removal(&unwanted);
-    plan.set_policy(policy);
-    if stops(g.dry_run, policy, &plan, &removing) {
-        let others = removing.into_iter().chain(orphaned).collect();
-        return Ok(unrun(&plan, others, g.dry_run, printer));
-    }
+        ..
+    } = run;
     if ask && !ask_first(&mut plan, &state, printer)? {
         eprintln!("cancelled, nothing changed");
         return Ok(3);
