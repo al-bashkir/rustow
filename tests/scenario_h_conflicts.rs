@@ -706,3 +706,244 @@ fn a_created_directory_that_the_user_removed_is_forgotten() {
     assert!(!created(&fx).contains(&dir), "{:?}", created(&fx));
     assert!(created(&fx).contains(&serde_json::json!(fx.home_path(".config"))));
 }
+
+/// Asking needs a person: without a terminal the option is an error before
+/// any change, and the setting acts as `skip`, so a cron job still runs.
+#[test]
+fn ask_without_a_terminal_is_an_error_as_an_option_and_skips_as_a_setting() {
+    let fx = two();
+    fx.write_home(".bashrc", "mine\n");
+    let usage = "--on-conflict ask needs a terminal; use skip, abort, backup or overwrite";
+    for out in [
+        fx.run(&["apply", "--on-conflict", "ask"]),
+        fx.run_tty(&["apply", "--on-conflict", "ask", "--json"], "o\n"),
+    ] {
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(out.stderr.contains(usage), "{out:?}");
+        assert!(!fx.home_path(".zshrc").exists(), "nothing changed");
+    }
+    fx.write("rustow.toml", "version = 1\n[defaults]\non_conflict = \"ask\"\n");
+    for out in [fx.run(&["apply"]), fx.run_tty(&["apply", "--json"], "o\n")] {
+        assert_eq!(out.code, 3, "{out:?}");
+        assert!(out.stdout.contains("skip") && !out.stderr.contains("[s]kip"), "{out:?}");
+        assert!(is_symlink(&fx.home_path(".zshrc")));
+        assert_eq!(read(&fx.home_path(".bashrc")), "mine\n");
+    }
+    // An option on the command line wins.
+    fx.ok(&["apply", "--force"]);
+    assert!(is_symlink(&fx.home_path(".bashrc")));
+}
+
+#[test]
+fn the_conflict_setting_takes_only_skip_and_ask() {
+    let fx = two();
+    for (value, code) in [("overwrite", 2), ("backup", 2), ("abort", 2), ("skip", 0), ("ask", 0)] {
+        fx.write(
+            "rustow.toml",
+            &format!("version = 1\n[defaults]\non_conflict = \"{value}\"\n"),
+        );
+        let out = fx.run(&["status"]);
+        // `status` finds missing files; only a configuration error is 2.
+        assert_eq!(out.code == 2, code == 2, "{value}: {out:?}");
+        if code == 2 {
+            let want = "key defaults.on_conflict: unknown variant, expected `skip` or `ask`";
+            assert!(out.stderr.contains(want), "{out:?}");
+        }
+    }
+}
+
+#[test]
+fn a_dry_run_with_ask_shows_the_conflicts_and_asks_nothing() {
+    let fx = two();
+    fx.write_home(".bashrc", "mine\n");
+    for out in [
+        fx.run_tty(&["apply", "-n", "--on-conflict", "ask"], "o\n"),
+        fx.run(&["apply", "-n", "--on-conflict", "ask"]),
+    ] {
+        assert_eq!(out.code, 3, "{out:?}");
+        assert!(
+            out.stdout.contains("skip ~/.bashrc") && out.stdout.contains("dry run"),
+            "{out:?}"
+        );
+        assert!(!out.stderr.contains("[s]kip"), "{out:?}");
+    }
+    assert!(!fx.home_path(".zshrc").exists());
+}
+
+/// `.a`, `.b` and `.c` in the repository and, with other content, in HOME.
+fn three() -> Fixture {
+    let fx = Fixture::new();
+    for name in [".a", ".b", ".c"] {
+        fx.write(name, "repo\n");
+        fx.write_home(name, "mine\n");
+    }
+    fx.write(".new", "new\n");
+    fx
+}
+
+const ASK: [&str; 3] = ["apply", "--on-conflict", "ask"];
+
+/// Which of `.a`, `.b` and `.c` rustow replaced.
+fn replaced(fx: &Fixture) -> [bool; 3] {
+    [".a", ".b", ".c"].map(|f| is_symlink(&fx.home_path(f)))
+}
+
+fn backups(fx: &Fixture) -> usize {
+    let dir = fx.state.join("rustow/backups");
+    if dir.exists() { walk(&dir).len() } else { 0 }
+}
+
+#[test]
+fn ask_gives_each_conflict_its_own_answer() {
+    let fx = three();
+    let out = fx.run_tty(&ASK, "s\nb\no\n");
+    assert_eq!(out.code, 3, "one was skipped: {out:?}");
+    let question = "conflict 1 of 3: ~/.a  <- .a (link): existing destination is not managed by rustow\n\
+                    [s]kip, [b]ackup, [o]verwrite, [d]iff, [q]uit? (S, B, O: also for all others) [s] ";
+    assert!(out.stderr.contains(question), "{out:?}");
+    assert!(out.stderr.contains("conflict 3 of 3: ~/.c"), "{out:?}");
+    assert_eq!(replaced(&fx), [false, true, true]);
+    assert_eq!(backups(&fx), 1);
+    assert!(is_symlink(&fx.home_path(".new")));
+    assert!(
+        out.stdout.contains("skip ~/.a") && out.stdout.contains("replace ~/.b"),
+        "{out:?}"
+    );
+}
+
+#[test]
+fn a_capital_answer_holds_for_all_others() {
+    let fx = three();
+    let out = fx.run_tty(&ASK, "B\n");
+    assert_eq!(out.code, 0, "{out:?}");
+    assert_eq!(replaced(&fx), [true, true, true]);
+    assert_eq!(backups(&fx), 3);
+    let fx = three();
+    let out = fx.run_tty(&ASK, "o\nS\n");
+    assert_eq!(out.code, 3, "{out:?}");
+    assert_eq!(replaced(&fx), [true, false, false]);
+    assert!(!out.stderr.contains("conflict 3 of 3"), "{out:?}");
+}
+
+/// Quitting leaves everything as it was, also what got an answer before.
+#[test]
+fn quitting_changes_nothing() {
+    for input in ["o\nq\n", "o\n\u{4}"] {
+        let fx = three();
+        let out = fx.run_tty(&ASK, input);
+        assert_eq!(out.code, 3, "{input:?}: {out:?}");
+        assert!(out.stderr.contains("cancelled, nothing changed"), "{out:?}");
+        assert_eq!(replaced(&fx), [false, false, false]);
+        assert!(!is_symlink(&fx.home_path(".new")));
+        assert_eq!(fx.state_json(), serde_json::Value::Null);
+    }
+    let fx = three();
+    let out = fx.run_prompt(&ASK, "[s] ", |child| {
+        use rustix::process::{Pid, Signal, kill_process};
+        kill_process(Pid::from_child(child), Signal::INT).unwrap();
+        String::new()
+    });
+    assert_eq!(out.code, 130, "{out:?}");
+    assert_eq!(replaced(&fx), [false, false, false]);
+    assert!(!is_symlink(&fx.home_path(".new")));
+}
+
+/// File content can be private: it shows only after `d`.
+#[test]
+fn the_diff_shows_only_on_request_and_other_input_asks_again() {
+    let fx = Fixture::new();
+    fx.write(".a.tmpl", "repo text\n");
+    fx.write_home(".a", "S3CRET\n");
+    fx.write(
+        "rustow.toml",
+        "version = 1\n[[template_rules]]\nsource = \".a.tmpl\"\nmode = \"0644\"\n",
+    );
+    let out = fx.run_tty(&ASK, "what\n\n");
+    assert_eq!(out.code, 3, "{out:?}");
+    assert_eq!(out.stderr.matches("[q]uit?").count(), 2, "{out:?}");
+    assert!(
+        !out.stderr.contains("S3CRET") && !out.stdout.contains("S3CRET"),
+        "{out:?}"
+    );
+    let out = fx.run_tty(&ASK, "d\no\n");
+    assert_eq!(out.code, 0, "{out:?}");
+    assert!(
+        out.stderr.contains("-S3CRET") && out.stderr.contains("+repo text"),
+        "{out:?}"
+    );
+    assert!(!out.stdout.contains("S3CRET"), "{out:?}");
+    assert_eq!(read(&fx.home_path(".a")), "repo text\n");
+}
+
+#[test]
+fn ask_is_silent_without_a_conflict_that_it_can_resolve() {
+    let fx = two();
+    fs::create_dir_all(fx.home_path(".bashrc/keep")).unwrap();
+    let out = fx.run_tty(&ASK, "o\n");
+    assert_eq!(out.code, 3, "{out:?}");
+    assert!(
+        !out.stderr.contains("[q]uit") && out.stdout.contains("a directory is in the way"),
+        "{out:?}"
+    );
+    assert!(fx.home_path(".bashrc/keep").is_dir());
+    assert!(is_symlink(&fx.home_path(".zshrc")));
+}
+
+#[test]
+fn the_setting_asks_on_a_terminal_and_import_does_not() {
+    let fx = three();
+    fx.write("rustow.toml", "version = 1\n[defaults]\non_conflict = \"ask\"\n");
+    let file = fx.write_home(".imported", "i\n");
+    let out = fx.run_tty(&["import", file.to_str().unwrap()], "");
+    assert_eq!(out.code, 0, "{out:?}");
+    assert!(!out.stderr.contains("[q]uit") && is_symlink(&file), "{out:?}");
+    let out = fx.run_tty(&[], "O\n");
+    assert_eq!(out.code, 0, "{out:?}");
+    assert_eq!(replaced(&fx), [true, true, true]);
+    assert_eq!(backups(&fx), 0);
+}
+
+/// The answer is about the file that the question showed.
+#[test]
+fn a_file_that_changes_while_rustow_asks_is_not_lost() {
+    let fx = three();
+    let out = fx.run_prompt(&ASK, "[s] ", |_| {
+        fx.write_home(".a", "edited meanwhile\n");
+        "O\n".into()
+    });
+    assert_eq!(out.code, 4, "{out:?}");
+    assert_eq!(read(&fx.home_path(".a")), "edited meanwhile\n");
+    assert_eq!(replaced(&fx), [false, true, true]);
+}
+
+/// An edited cache entry: the question names the cache entry, not the link.
+#[test]
+fn ask_names_a_conflict_of_the_cache_entry() {
+    let fx = Fixture::new();
+    fx.write(".t.tmpl", "one\n");
+    fx.ok(&["apply"]);
+    fs::write(fs::canonicalize(fx.home_path(".t")).unwrap(), "edited\n").unwrap();
+    fx.write(".t.tmpl", "two\n");
+    let out = fx.run_tty(&ASK, "b\n");
+    assert_eq!(out.code, 0, "{out:?}");
+    assert!(
+        out.stderr
+            .contains("conflict 1 of 1: ~/.t  <- .t.tmpl (template+link): cache entry: "),
+        "{out:?}"
+    );
+    assert_eq!(read(&fx.home_path(".t")), "two\n");
+    assert_eq!(backups(&fx), 1);
+}
+
+#[test]
+fn a_name_in_a_question_cannot_control_the_terminal() {
+    let fx = Fixture::new();
+    fx.write("\x1b[2Jx", "repo\n");
+    fx.write_home("\x1b[2Jx", "mine\n");
+    let out = fx.run_tty(&ASK, "d\ns\n");
+    assert_eq!(out.code, 3, "{out:?}");
+    assert!(
+        out.stderr.contains(r"~/\x1b[2Jx") && !out.stderr.contains('\x1b'),
+        "{out:?}"
+    );
+}

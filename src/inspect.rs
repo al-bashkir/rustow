@@ -101,6 +101,16 @@ fn show<'a>(item: &'a PlanItem, old: Option<&Record>, printer: &Printer) -> Resu
     }))
 }
 
+/// What `diff` shows for one item, as text; a problem is text too.
+pub fn item_diff(item: &PlanItem, old: Option<&Record>, printer: &Printer) -> String {
+    match show(item, old, printer) {
+        Ok(Some(s)) if !s.text.is_empty() => s.text,
+        Ok(Some(s)) => shown(&s.detail.unwrap_or_default()).into_owned(),
+        Ok(None) => "no difference".into(),
+        Err(e) => shown(&e.to_string()).into_owned(),
+    }
+}
+
 /// The `kind` of a differing item: `metadata` when only the metadata
 /// differs, else its status word in lower case.
 fn kind(item: &PlanItem, status: &str) -> String {

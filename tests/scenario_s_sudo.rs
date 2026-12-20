@@ -55,13 +55,20 @@ impl Sudo {
         }
     }
 
-    fn run(&self, args: &[&str]) -> Out {
-        let env = [
+    fn env(&self) -> [(&str, &str); 3] {
+        [
             ("RUSTOW_SUDO", self.script.to_str().unwrap()),
             ("FAKE_SUDO_LOG", self.log.to_str().unwrap()),
             ("FAKE_SUDO_UNLOCK", self.etc.to_str().unwrap()),
-        ];
-        self.fx.run_env(args, &env)
+        ]
+    }
+
+    fn run(&self, args: &[&str]) -> Out {
+        self.fx.run_env(args, &self.env())
+    }
+
+    fn run_tty(&self, args: &[&str], input: &str) -> Out {
+        self.fx.run_tty_env(args, input, &self.env())
     }
 
     fn calls(&self) -> usize {
@@ -974,4 +981,23 @@ fn the_helper_outlives_an_interrupt_and_ends_with_its_input() {
     assert!(helper.try_wait().unwrap().is_none(), "the helper still runs");
     drop(helper.stdin.take());
     assert!(helper.wait().unwrap().success());
+}
+
+/// Answers come before the changes, so two system files need one sudo call.
+#[test]
+fn answers_for_system_files_go_through_one_sudo_call() {
+    let s = Sudo::new(FAKE);
+    set_mode(&s.etc, 0o755);
+    fs::write(s.etc.join("app.conf"), "mine\n").unwrap();
+    fs::write(s.etc.join("t.conf"), "mine\n").unwrap();
+    set_mode(&s.etc, 0o555);
+    let ask = ["apply", "--on-conflict", "ask"];
+    let quit = s.run_tty(&ask, "o\nq\n");
+    assert_eq!((quit.code, s.calls()), (3, 0), "{quit:?}");
+    let out = s.run_tty(&ask, "b\no\n");
+    assert_eq!(out.code, 0, "{out:?}");
+    assert_eq!(s.calls(), 1);
+    assert_eq!(read(&s.etc.join("app.conf")), "a\n");
+    assert_eq!(read(&s.etc.join("t.conf")), "t\n");
+    assert_eq!(out.stdout.matches("backup saved to").count(), 1, "{out:?}");
 }

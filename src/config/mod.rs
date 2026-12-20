@@ -96,6 +96,17 @@ pub enum DefaultMode {
     Copy,
 }
 
+/// `defaults.on_conflict`: a conflict without an option on the command line.
+/// The file is in Git, so it cannot choose a policy that replaces files.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DefaultConflict {
+    #[default]
+    Skip,
+    /// Ask about each conflict; as `Skip` when nobody can answer.
+    Ask,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Defaults {
@@ -106,6 +117,7 @@ pub struct Defaults {
     pub create_directories: bool,
     pub fold_directories: bool,
     pub mode: DefaultMode,
+    pub on_conflict: DefaultConflict,
 }
 
 impl Default for Defaults {
@@ -118,6 +130,7 @@ impl Default for Defaults {
             create_directories: true,
             fold_directories: true,
             mode: DefaultMode::Symlink,
+            on_conflict: DefaultConflict::Skip,
         }
     }
 }

@@ -82,6 +82,8 @@ pub struct Printer {
     pub quiet: bool,
     pub verbose: bool,
     color: bool,
+    /// Colors on stderr, for questions.
+    color_err: bool,
     /// Shown as `~` in paths.
     home: Option<PathBuf>,
     /// The skipped sources of this run, as JSON `{source, reason}` objects.
@@ -91,11 +93,13 @@ pub struct Printer {
 impl Printer {
     pub fn new(json: bool, quiet: bool, verbose: bool, no_color: bool) -> Printer {
         let env = std::env::var_os("NO_COLOR");
+        let colors = |terminal| colors(no_color, json, env.as_deref(), terminal);
         Printer {
             json,
             quiet,
             verbose,
-            color: colors(no_color, json, env.as_deref(), std::io::stdout().is_terminal()),
+            color: colors(std::io::stdout().is_terminal()),
+            color_err: colors(std::io::stderr().is_terminal()),
             home: None,
             warnings: Vec::new(),
         }
@@ -258,18 +262,27 @@ impl Printer {
     /// `text` in the color of `tone` when colors are on. Pad `text` before,
     /// so that the escape codes do not count in the width.
     pub fn paint(&self, text: &str, tone: Tone) -> String {
-        if !self.color {
-            return text.to_owned();
-        }
-        let code = match tone {
-            Tone::Change => "32",
-            Tone::Note => "36",
-            Tone::Warn => "33",
-            Tone::Error => "31",
-            Tone::Quiet => "2",
-        };
-        format!("\x1b[{code}m{text}\x1b[0m")
+        painted(self.color, text, tone)
     }
+
+    /// `paint` for text on stderr.
+    pub fn paint_err(&self, text: &str, tone: Tone) -> String {
+        painted(self.color_err, text, tone)
+    }
+}
+
+fn painted(color: bool, text: &str, tone: Tone) -> String {
+    if !color {
+        return text.to_owned();
+    }
+    let code = match tone {
+        Tone::Change => "32",
+        Tone::Note => "36",
+        Tone::Warn => "33",
+        Tone::Error => "31",
+        Tone::Quiet => "2",
+    };
+    format!("\x1b[{code}m{text}\x1b[0m")
 }
 
 /// What a status word tells the reader. Each tone has one color.
@@ -426,6 +439,7 @@ impl Printer {
             quiet: false,
             verbose: false,
             color,
+            color_err: color,
             home: None,
             warnings: Vec::new(),
         }

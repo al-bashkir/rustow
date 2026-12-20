@@ -110,6 +110,36 @@ impl Fixture {
         output(cmd) // pty.master stays open until rustow exits
     }
 
+    /// Runs with a terminal on stdin. When stderr shows `until`, `then` runs
+    /// (it gets the process), and the text that it returns is typed.
+    pub fn run_prompt(&self, args: &[&str], until: &str, then: impl FnOnce(&std::process::Child) -> String) -> Out {
+        use std::io::Read;
+        let pty = nix::pty::openpty(None, None).unwrap();
+        let mut cmd = self.command(args, &[]);
+        cmd.stdin(fs::File::from(pty.slave))
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+        let mut child = cmd.spawn().expect("run rustow");
+        drop(cmd); // the child holds the only slave: a closed terminal ends it
+        let mut err = child.stderr.take().unwrap();
+        let (mut seen, mut byte) = (Vec::new(), [0u8]);
+        while !String::from_utf8_lossy(&seen).contains(until) {
+            assert_eq!(
+                err.read(&mut byte).unwrap(),
+                1,
+                "no '{until}' in: {}",
+                String::from_utf8_lossy(&seen)
+            );
+            seen.push(byte[0]);
+        }
+        let typed = then(&child);
+        nix::unistd::write(&pty.master, typed.as_bytes()).unwrap();
+        err.read_to_end(&mut seen).unwrap();
+        let mut out = to_out(child.wait_with_output().unwrap());
+        out.stderr = String::from_utf8_lossy(&seen).into_owned();
+        out
+    }
+
     fn command(&self, args: &[&str], env: &[(&str, &str)]) -> Command {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_rustow"));
         cmd.current_dir(&self.cwd)

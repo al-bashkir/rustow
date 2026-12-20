@@ -6,6 +6,7 @@ macro_rules! outln {
 }
 
 pub mod app;
+pub mod ask;
 pub mod cache;
 pub mod cli;
 pub mod complete;

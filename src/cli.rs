@@ -191,9 +191,9 @@ pub struct Conflict {
     /// Resolve conflicts by replacing an existing file or symlink (never a directory)
     #[arg(short, long, conflicts_with = "on_conflict")]
     pub force: bool,
-    /// Conflict policy (default: skip)
+    /// Conflict policy (default: defaults.on_conflict, normally skip)
     #[arg(short = 'c', long, value_enum, value_name = "POLICY")]
-    pub on_conflict: Option<Policy>,
+    pub on_conflict: Option<OnConflict>,
 }
 
 impl Conflict {
@@ -201,12 +201,40 @@ impl Conflict {
         self.backup || self.force || self.on_conflict.is_some()
     }
 
-    pub fn policy(&self) -> Policy {
-        match (self.on_conflict, self.backup, self.force) {
-            (Some(p), _, _) => p,
-            (None, true, _) => Policy::Backup,
-            (None, false, true) => Policy::Overwrite,
-            (None, false, false) => Policy::Skip,
+    /// What the command line asks for; `None` without an option.
+    pub fn choice(&self) -> Option<OnConflict> {
+        match (self.backup, self.force) {
+            (true, _) => Some(OnConflict::Backup),
+            (_, true) => Some(OnConflict::Overwrite),
+            _ => self.on_conflict,
+        }
+    }
+}
+
+/// The values of `--on-conflict`: a question for each conflict, or one
+/// policy for all. The executor knows only the policies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum OnConflict {
+    /// Ask about each conflict before the first change (needs a terminal)
+    Ask,
+    /// Change nothing at all when any item conflicts
+    Abort,
+    /// Leave conflicting destinations as they are; deploy the rest
+    Skip,
+    /// Move the conflicting destination into the backup directory, then deploy
+    Backup,
+    /// Remove the conflicting file or symlink, then deploy
+    Overwrite,
+}
+
+impl OnConflict {
+    /// The policy of the run. With `Ask`, an item without an answer stays as it is.
+    pub fn policy(self) -> Policy {
+        match self {
+            OnConflict::Ask | OnConflict::Skip => Policy::Skip,
+            OnConflict::Abort => Policy::Abort,
+            OnConflict::Backup => Policy::Backup,
+            OnConflict::Overwrite => Policy::Overwrite,
         }
     }
 }

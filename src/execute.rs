@@ -17,7 +17,7 @@ use crate::state::State;
 use crate::sudo::Job;
 
 /// What to do with a resolvable conflict.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Policy {
     /// Change nothing at all when any item conflicts.
     Abort,
@@ -169,6 +169,13 @@ pub fn deploy_conflict(d: &Deploy) -> Option<(Conflict, String)> {
         detail = format!("{detail} ({extra})");
     }
     Some((conflict, detail))
+}
+
+/// The detail of the conflict of `item` that `Backup` and `Overwrite` resolve.
+pub fn resolvable_conflict(item: &PlanItem) -> Option<String> {
+    let Step::Deploy(d) = &item.step else { return None };
+    let (conflict, detail) = deploy_conflict(d).filter(|_| d.unwritable.is_none())?;
+    conflict.resolvable().then_some(detail)
 }
 
 /// `predict_local`, with "via sudo" on a change that the sudo helper makes.

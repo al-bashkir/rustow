@@ -4,10 +4,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use crate::cli::{
-    CacheCommand, Cli, Command, Conflict, DeployArgs, EncArgs, EncCommand, FileCommand, Global, ImportArgs,
+    CacheCommand, Cli, Command, Conflict, DeployArgs, EncArgs, EncCommand, FileCommand, Global, ImportArgs, OnConflict,
     RemovalArgs, StateCommand, StatusArgs, TemplateCommand, UndeployArgs, UndeployCommand,
 };
-use crate::config::DefaultMode;
+use crate::config::{DefaultConflict, DefaultMode};
 use crate::error::{Error, Result};
 use crate::execute::{self, Action, ItemReport, Policy, Run};
 use crate::paths::{RelPath, Scope};
@@ -409,29 +409,58 @@ fn forget_links(state: &mut State, selector: Selector, removals: &[plan::Removal
     }
 }
 
+/// The policy of a deploy run, and whether it first asks about each
+/// conflict. Asking needs a terminal and text output: without them `given`,
+/// an option on the command line, is an error, and `default` is `skip`.
+fn conflict_policy(g: &Global, given: Option<OnConflict>, default: DefaultConflict) -> Result<(Policy, bool)> {
+    let choice = given.unwrap_or(match default {
+        DefaultConflict::Skip => OnConflict::Skip,
+        DefaultConflict::Ask => OnConflict::Ask,
+    });
+    let ask = choice == OnConflict::Ask && !g.dry_run;
+    let can_ask = !g.json && std::io::IsTerminal::is_terminal(&std::io::stdin());
+    if ask && !can_ask && given.is_some() {
+        return Err(Error::Usage(
+            "--on-conflict ask needs a terminal; use skip, abort, backup or overwrite".into(),
+        ));
+    }
+    Ok((choice.policy(), ask && can_ask))
+}
+
 fn deploy(g: &Global, env: &Env, printer: &mut Printer, a: &DeployArgs, selector: Selector) -> Result<i32> {
     let paths = &a.paths.paths;
+    let ctx = open(g, env, printer)?;
+    let (policy, ask) = conflict_policy(g, a.conflict.choice(), ctx.config.defaults.on_conflict)?;
     let Prepared {
         ctx,
         mut state,
         discovery,
         mut plan,
         _lock: held,
-    } = prepare(open(g, env, printer)?, printer, paths, selector, (!g.dry_run, true))?;
+    } = prepare(ctx, printer, paths, selector, (!g.dry_run, true))?;
     printer.warn(ctx.skipped(&discovery, paths)?);
     printer.warn(&discovery.rule_warnings);
     let orphaned = inspect::orphan_reports(&ctx, &discovery, &state, paths, selector)?;
     let unwanted = plan::plan_unwanted(&ctx, &discovery, paths, selector, &state)?;
     let removing = execute::predict_removal(&unwanted);
-    let policy = a.conflict.policy();
     plan.set_policy(policy);
     if stops(g.dry_run, policy, &plan, &removing) {
         let others = removing.into_iter().chain(orphaned).collect();
         return Ok(unrun(&plan, others, g.dry_run, printer));
     }
+    if ask && !ask_first(&mut plan, &state, printer)? {
+        eprintln!("cancelled, nothing changed");
+        return Ok(3);
+    }
     let mut items = run_plan(&ctx, plan, unwanted, &mut state)?;
     items.extend(orphaned);
     finish(&ctx, &mut state, held.as_ref(), printer, &items)
+}
+
+/// Asks on the terminal about each conflict. False when the user quits.
+fn ask_first(plan: &mut Plan, state: &State, printer: &Printer) -> Result<bool> {
+    let (mut input, mut out) = (std::io::stdin().lock(), std::io::stderr().lock());
+    at_prompt(|| crate::ask::ask(plan, state, printer, &mut input, &mut out))
 }
 
 /// Executes `plan` and the removals `unwanted`, with a backup directory of this run.
