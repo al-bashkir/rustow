@@ -1009,3 +1009,36 @@ fn a_signal_before_the_questions_stops_the_run() {
     assert!(out.stdout.contains("interrupted before"), "{out:?}");
     assert_eq!(replaced(&fx), [false, false, false]);
 }
+
+/// `--backup` saves a cache entry that the user edited. It saves no entry that
+/// only follows its source, and `--force` saves none.
+#[test]
+fn only_an_edited_cache_entry_gets_a_backup() {
+    let fx = Fixture::new();
+    fx.write(".t.tmpl", "one\n");
+    fx.ok(&["apply"]);
+    fx.write(".t.tmpl", "two\n");
+    fx.ok(&["apply", "--backup"]);
+    assert_eq!(read(&fx.home_path(".t")), "two\n");
+    let backups = fx.state.join("rustow/backups");
+    assert!(!backups.exists(), "a normal update needs no backup");
+
+    fs::write(fx.home_path(".t"), "edit 1\n").unwrap(); // Through the link, into the cache.
+    fx.ok(&["apply", "--force"]);
+    assert_eq!(read(&fx.home_path(".t")), "two\n");
+    assert!(!backups.exists(), "--force saves nothing");
+
+    fs::write(fx.home_path(".t"), "edit 2\n").unwrap();
+    fx.ok(&["apply", "--backup"]);
+    let saved: Vec<String> = walk(&backups).iter().map(|f| read(f)).collect();
+    assert_eq!(saved, ["edit 2\n"]);
+}
+
+/// `abort` stops only a run with a conflict or an error.
+#[test]
+fn abort_without_a_conflict_deploys() {
+    let fx = Fixture::new();
+    fx.write(".a", "repo a\n");
+    fx.ok(&["apply", "--on-conflict", "abort"]);
+    assert_eq!(read(&fx.home_path(".a")), "repo a\n");
+}
