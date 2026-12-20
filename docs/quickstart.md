@@ -18,10 +18,18 @@ You can put the repository anywhere. rustow finds it from the current directory,
 
 ## 2. Add a file
 
-Copy a dotfile into the repository. Use the same path that it has under your home directory.
+```sh
+rustow import --dry-run ~/.bashrc
+rustow import ~/.bashrc
+```
+
+The first command shows the action and changes nothing. The second command copies `~/.bashrc` to `.bashrc` in the repository. Then it replaces the original with a symlink to that copy. From now on, an edit of `~/.bashrc` is an edit in the repository.
+
+`import` takes normal file paths and works from any directory when `RUSTOW_REPO` is set. See [import](cli.md#import).
+
+You can also copy a file by hand. Use the same path that it has under your home directory:
 
 ```sh
-cp ~/.bashrc .bashrc
 mkdir -p .config/git && cp ~/.config/git/ignore .config/git/ignore
 ```
 
@@ -31,7 +39,7 @@ mkdir -p .config/git && cp ~/.config/git/ignore .config/git/ignore
 rustow apply --dry-run
 ```
 
-rustow lists each action and changes nothing. Your real `~/.bashrc` exists and is not a rustow link, so rustow marks it as a **conflict**.
+rustow lists each action and changes nothing. The imported `~/.bashrc` is in place already. The real `~/.config/git/ignore` exists and is not a rustow link, so rustow marks it as a **conflict**.
 
 ## 4. Deploy
 
@@ -39,7 +47,7 @@ rustow lists each action and changes nothing. Your real `~/.bashrc` exists and i
 rustow apply --backup
 ```
 
-`--backup` moves your old `~/.bashrc` to a backup directory first. Then rustow makes `~/.bashrc` a symlink to the file in the repository. Without `--backup`, rustow leaves the conflicting file, deploys the other items and exits with code 3.
+`--backup` moves your old `~/.config/git/ignore` to a backup directory first. Then rustow makes it a symlink to the file in the repository. Without `--backup`, rustow leaves the conflicting file, deploys the other items and exits with code 3.
 
 Check the result:
 
@@ -70,10 +78,10 @@ rustow apply
 
 ### A template
 
-Use a template when a file differs between machines. Copy the file with the suffix `.tmpl`, then add placeholders:
+Use a template when a file differs between machines. Import the file as a template, then add placeholders to `.gitconfig.tmpl`:
 
 ```sh
-cp ~/.gitconfig .gitconfig.tmpl
+rustow import --template ~/.gitconfig
 ```
 
 ```jinja
@@ -116,7 +124,7 @@ rustow writes `.ssh/secret.conf.age` and removes the plaintext. Git history keep
 
 ### A file in `/etc`
 
-Put the file under `rustowroot/`, for example `rustowroot/etc/example/example.conf.tmpl`. rustow runs as you and calls `sudo` only for the files that you cannot write. See [system files](system-files.md).
+Run `rustow import /etc/example/example.conf`, or put the file under `rustowroot/` yourself, for example `rustowroot/etc/example/example.conf.tmpl`. rustow runs as you and calls `sudo` only for the files that you cannot write. See [system files](system-files.md).
 
 ## Try the example repository
 

@@ -17,7 +17,7 @@ rustow picks the repository in this order:
 
 rustow refuses `/` as repository. It refuses a target directory inside the repository.
 
-Path arguments of commands are always relative to the repository. They are never relative to the current directory.
+Path arguments of commands are relative to the repository. They are never relative to the current directory. Only [`rustow import`](cli.md#import) takes normal file paths.
 
 ## What init does
 

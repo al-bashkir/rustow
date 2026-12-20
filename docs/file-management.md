@@ -3,6 +3,7 @@
 By default rustow links home files. Some files must be real files, not links. Examples are files that a program rewrites or that need a fixed mode. Register such a file as a copy in one of these ways:
 
 - Run `rustow file add <path>`. This registers the file on this machine only.
+- Run `rustow import --copy <file>` for a file that is not in the repository yet. It copies the file into the repository and registers it on this machine only. See [import](cli.md#import).
 - List the file in `[[files]]` in `rustow.toml`. This applies on every machine.
 - Set `[defaults] mode = "copy"`. Then `apply` links no file by itself. You add each file with `file add` or `rustow link <path>`. See [copy mode](configuration.md#copy-mode).
 

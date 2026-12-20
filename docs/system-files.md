@@ -6,7 +6,7 @@ The `rustowroot` directory itself is never deployed.
 
 ## In short
 
-- Put a system file under `rustowroot/`, at the path that it has in `/`.
+- Put a system file under `rustowroot/`, at the path that it has in `/`. `rustow import /etc/x` does this for an existing file that you can read, and registers it as a copy on this machine. See [import](cli.md#import).
 - System files are always copies, never symlinks.
 - A template (`.tmpl`) deploys with no more setup. A plain file or an encrypted file must be registered first: `rustow file add rustowroot/etc/x`, or a `[[files]]` entry. Until then, rustow skips it with a warning.
 - Run rustow as yourself. It asks `sudo` only for the files that you cannot write. A dry run never runs sudo.

@@ -13,6 +13,7 @@ Without a command, rustow runs `apply`.
 | I want to…                                | Run                                       |
 | ----------------------------------------- | ----------------------------------------- |
 | Set up a repository                       | `rustow init`                             |
+| Put an existing file under rustow         | `rustow import ~/.bashrc`                 |
 | See what would change                     | `rustow apply --dry-run`                  |
 | Deploy everything                         | `rustow apply`                            |
 | Deploy, and keep my old files as backups  | `rustow apply --backup`                   |
@@ -44,13 +45,13 @@ The sections below describe every option and command.
 
 A global option can go before or after the command. Each command takes only the global options that it reads. The help and the completion of a command show only those. Another global option exits 2: "`rustow status` does not take --dry-run".
 
-| Options                      | Commands                                                                                                                                                                                                                                        |
-| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `-r`, `-t`, `-R`, `-j`, `-q` | Every command except `completions`.                                                                                                                                                                                                             |
-| `-n`                         | Commands that change files: bare `rustow`, `apply`, `link`, `unlink`, `undeploy`, `file apply`, `template apply`, `init`, `file add`, `file remove`, `cache clean`, `state import`, `state adopt`.                                              |
-| `-v`                         | Commands that list items: bare `rustow`, `apply`, `link`, `unlink`, `undeploy`, `file apply`, `template apply`, `init`, `status`.                                                                                                               |
-| `--no-color`                 | Commands that print status words: bare `rustow`, `apply`, `link`, `unlink`, `undeploy`, `file apply`, `template apply`, `status`, `init`, `file add`, `file remove`, `cache clean`, `state import`, `state adopt`, `enc`, `enc edit`, `doctor`. |
-| `-i`                         | Commands that decrypt or encrypt: bare `rustow`, `apply`, `file apply`, `template apply`, `diff`, `file diff`, `status`, `enc`, `enc edit`.                                                                                                     |
+| Options                      | Commands                                                                                                                                                                                                                                                  |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `-r`, `-t`, `-R`, `-j`, `-q` | Every command except `completions`.                                                                                                                                                                                                                       |
+| `-n`                         | Commands that change files: bare `rustow`, `apply`, `link`, `unlink`, `undeploy`, `file apply`, `template apply`, `init`, `import`, `file add`, `file remove`, `cache clean`, `state import`, `state adopt`.                                              |
+| `-v`                         | Commands that list items: bare `rustow`, `apply`, `link`, `unlink`, `undeploy`, `file apply`, `template apply`, `init`, `import`, `status`.                                                                                                               |
+| `--no-color`                 | Commands that print status words: bare `rustow`, `apply`, `link`, `unlink`, `undeploy`, `file apply`, `template apply`, `status`, `init`, `import`, `file add`, `file remove`, `cache clean`, `state import`, `state adopt`, `enc`, `enc edit`, `doctor`. |
+| `-i`                         | Commands that decrypt or encrypt: bare `rustow`, `apply`, `file apply`, `template apply`, `diff`, `file diff`, `status`, `enc`, `enc edit`.                                                                                                               |
 
 A relative path in `--repo`, `RUSTOW_REPO`, `--target` or `--root-target` starts at the working directory. rustow needs the working directory only for such a path and to find the repository. When the working directory was deleted, an absolute path still works. Else rustow stops with exit 4: "current directory: No such file or directory".
 
@@ -68,33 +69,34 @@ A relative path in `--repo`, `RUSTOW_REPO`, `--target` or `--root-target` starts
 
 ## Commands
 
-| Command                         | Purpose                                                                                                                                            |
-| ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `apply [PATH]...`               | Deploy all eligible sources. In [copy mode](configuration.md#copy-mode), it makes no new symlink, except for a template with `meta.type = "link"`. |
-| `link [PATH]...`                | Deploy ordinary plaintext symlinks only. System files are never symlinks. In copy mode, only a path argument makes a new link.                     |
-| `unlink [PATH]...`              | Remove managed link-mode symlinks (and folded directory links), and their copy-mode registrations.                                                 |
-| `init`                          | Prepare the repository. Deploys nothing.                                                                                                           |
-| `file add\|remove [PATH]...`    | Register copy sources in the state, or unregister them from the state and `[[files]]`.                                                             |
-| `file list`                     | List registered sources.                                                                                                                           |
-| `file apply`                    | Deploy registered copies only.                                                                                                                     |
-| `file diff`                     | Diff registered copies.                                                                                                                            |
-| `template list`                 | List templates and how they deploy.                                                                                                                |
-| `template apply`                | Deploy templates only (also encrypted).                                                                                                            |
-| `diff [PATH]...`                | Show differences. May print secrets.                                                                                                               |
-| `status [--ignored] [PATH]...`  | Show the state of each destination.                                                                                                                |
-| `check`                         | Validate offline.                                                                                                                                  |
-| `doctor`                        | Report on the environment.                                                                                                                         |
-| `undeploy [-y] [PATH]...`       | Remove managed destinations of any mode. Without a path, asks first.                                                                               |
-| `undeploy orphaned [PATH]...`   | Remove only the ORPHANED destinations. Does not ask. A source named `orphaned` is `./orphaned`.                                                    |
-| `cache clean`                   | Remove unused cache entries and stale edit workspaces.                                                                                             |
-| `state export [FILE]`           | Print (or write) the `file add` and copy-mode `link` registrations as JSON. `-` prints them.                                                       |
-| `state import FILE`             | Add the registrations in FILE (`-` for stdin) to this machine.                                                                                     |
-| `state adopt OLD_ROOT`          | Take over the state of this repository from its path before a move.                                                                                |
-| `enc [--backend age\|gpg] PATH` | Encrypt a source.                                                                                                                                  |
-| `enc edit [--reencrypt] PATH`   | Edit an encrypted source.                                                                                                                          |
-| `completions <SHELL>`           | Print a completion script (`bash`, `zsh`, `fish`, `elvish`, `powershell`). See [shell completions](installation.md#shell-completions).             |
+| Command                                       | Purpose                                                                                                                                            |
+| --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `apply [PATH]...`                             | Deploy all eligible sources. In [copy mode](configuration.md#copy-mode), it makes no new symlink, except for a template with `meta.type = "link"`. |
+| `link [PATH]...`                              | Deploy ordinary plaintext symlinks only. System files are never symlinks. In copy mode, only a path argument makes a new link.                     |
+| `unlink [PATH]...`                            | Remove managed link-mode symlinks (and folded directory links), and their copy-mode registrations.                                                 |
+| `init`                                        | Prepare the repository. Deploys nothing.                                                                                                           |
+| `import [--link\|--copy\|--template] PATH...` | Put existing files into the repository and deploy them back. PATH is a normal file path. See [import](#import).                                    |
+| `file add\|remove [PATH]...`                  | Register copy sources in the state, or unregister them from the state and `[[files]]`.                                                             |
+| `file list`                                   | List registered sources.                                                                                                                           |
+| `file apply`                                  | Deploy registered copies only.                                                                                                                     |
+| `file diff`                                   | Diff registered copies.                                                                                                                            |
+| `template list`                               | List templates and how they deploy.                                                                                                                |
+| `template apply`                              | Deploy templates only (also encrypted).                                                                                                            |
+| `diff [PATH]...`                              | Show differences. May print secrets.                                                                                                               |
+| `status [--ignored] [PATH]...`                | Show the state of each destination.                                                                                                                |
+| `check`                                       | Validate offline.                                                                                                                                  |
+| `doctor`                                      | Report on the environment.                                                                                                                         |
+| `undeploy [-y] [PATH]...`                     | Remove managed destinations of any mode. Without a path, asks first.                                                                               |
+| `undeploy orphaned [PATH]...`                 | Remove only the ORPHANED destinations. Does not ask. A source named `orphaned` is `./orphaned`.                                                    |
+| `cache clean`                                 | Remove unused cache entries and stale edit workspaces.                                                                                             |
+| `state export [FILE]`                         | Print (or write) the `file add` and copy-mode `link` registrations as JSON. `-` prints them.                                                       |
+| `state import FILE`                           | Add the registrations in FILE (`-` for stdin) to this machine.                                                                                     |
+| `state adopt OLD_ROOT`                        | Take over the state of this repository from its path before a move.                                                                                |
+| `enc [--backend age\|gpg] PATH`               | Encrypt a source.                                                                                                                                  |
+| `enc edit [--reencrypt] PATH`                 | Edit an encrypted source.                                                                                                                          |
+| `completions <SHELL>`                         | Print a completion script (`bash`, `zsh`, `fish`, `elvish`, `powershell`). See [shell completions](installation.md#shell-completions).             |
 
-Path arguments are repository-relative. They are never relative to the current directory. A path argument that matches only sources of other modes is a usage error (exit 2). A path argument that names a [skipped source](#skipped-sources) is a usage error (exit 2) with the reason, for example "source 'rustowroot/etc/x': system files deploy only as copies; register it with `rustow file add rustowroot/etc/x`". A directory argument that holds skipped sources deploys the other sources and prints a warning for each skipped one.
+Path arguments are repository-relative. They are never relative to the current directory. The one exception is [`import`](#import), whose paths name files outside the repository. A path argument that matches only sources of other modes is a usage error (exit 2). A path argument that names a [skipped source](#skipped-sources) is a usage error (exit 2) with the reason, for example "source 'rustowroot/etc/x': system files deploy only as copies; register it with `rustow file add rustowroot/etc/x`". A directory argument that holds skipped sources deploys the other sources and prints a warning for each skipped one.
 
 ## Exit codes
 
@@ -108,7 +110,53 @@ Path arguments are repository-relative. They are never relative to the current d
 | 130  | A second SIGINT, SIGTERM or SIGHUP while rustow changes files. rustow exits at once.                                                                                               |
 | 141  | The reader of the output closed the pipe, for example `rustow status \| head`.                                                                                                     |
 
-rustow catches SIGINT, SIGTERM and SIGHUP only while it changes files: in `apply`, `link`, `file apply`, `template apply`, `unlink` and `undeploy` after the plan, and in `enc edit`. The first signal stops the run between items (exit 4). A second signal exits at once with 130. At any other time, for example while rustow plans or in a command that only reads, a signal ends rustow with the default action of the signal. The shell then shows 128 plus the number of the signal: 130 for SIGINT, 129 for SIGHUP and 143 for SIGTERM.
+rustow catches SIGINT, SIGTERM and SIGHUP only while it changes files: in `apply`, `link`, `file apply`, `template apply`, `import`, `unlink` and `undeploy` after the plan, and in `enc edit`. The first signal stops the run between items (exit 4). A second signal exits at once with 130. At any other time, for example while rustow plans or in a command that only reads, a signal ends rustow with the default action of the signal. The shell then shows 128 plus the number of the signal: 130 for SIGINT, 129 for SIGHUP and 143 for SIGTERM.
+
+## import
+
+`rustow import PATH...` puts existing files into the repository and deploys them back to their place. It works from any directory: the repository comes from `--repo`, `RUSTOW_REPO` or the current directory, as for every command.
+
+```sh
+export RUSTOW_REPO=~/dotfiles
+cd ~/.config/nvim
+rustow import init.lua                  # ~/.config/nvim/init.lua -> .config/nvim/init.lua
+rustow import --template ~/.gitconfig   # -> .gitconfig.tmpl
+rustow import /etc/example/app.conf     # -> rustowroot/etc/example/app.conf
+```
+
+PATH is a normal file path: absolute, or relative to the current directory. rustow makes the same path in the repository, below `rustowroot/` for a file outside the home target. It takes files only. For a directory, let the shell list the files: `rustow import ~/.config/app/*`.
+
+| Option       | In the repository | The original in `~`              | The original outside `~` |
+| ------------ | ----------------- | -------------------------------- | ------------------------ |
+| (none)       | `x`               | a link, or as `defaults.mode`    | stays, as a copy         |
+| `--link`     | `x`               | replaced by a link               | exit 2                   |
+| `--copy`     | `x`               | stays, as a copy                 | stays, as a copy         |
+| `--template` | `x.tmpl`          | replaced by a link to the render | stays, as a copy         |
+
+- Without an option, `mode = "copy"` in `[defaults]` makes `import` copy. An explicit `--link` then registers the link, as `rustow link PATH` does.
+- `--copy` registers the file on this machine, as `rustow file add` does. A note prints the `[[files]]` entry that the other machines need.
+- `--template` accepts only a file that renders to exactly the same bytes. A file that contains `{{`, `{%` or `{#` is refused: import it without `--template`, rename it and edit it. When the deployed file would lose its mode (an executable file, or a copy whose mode is not 0644), rustow adds a `meta.mode` line at the top, and the original stays as a copy. A `[[template_rules]]` entry with metadata has priority: then rustow adds no line.
+- The copy in the repository keeps the mode of the original, without write access for the group and others.
+- For a file that others cannot read, a note reminds you that the repository now holds it as plaintext. Run `rustow enc` before you commit it.
+
+rustow checks every path first. When one check fails, it writes nothing:
+
+| Exit | Cause                                                                                                                      |
+| ---- | -------------------------------------------------------------------------------------------------------------------------- |
+| 2    | The path is missing, a symlink, a directory, a special file or a file that you cannot read.                                |
+| 2    | It is in the repository, the cache or the state directory, or it is below neither target.                                  |
+| 2    | It is ignored or reserved, or its name is not valid UTF-8.                                                                 |
+| 2    | It would not deploy back to its place: a name that ends in `.age`, `.gpg` or `.tmpl`, or a `destination` in `rustow.toml`. |
+| 2    | It is registered as a copy and you ask for a link.                                                                         |
+| 2    | A directory above it is a symlink or a file in the repository.                                                             |
+| 2    | It belongs to another user (root may own a system file), or it has a setuid, setgid or sticky bit.                         |
+| 3    | The repository has another file at that path, or another source deploys to the same place.                                 |
+
+Then rustow writes the repository copies and deploys these sources as `apply` does. It replaces an original only while its content is the content that rustow deploys, and it does so in one step. When this fails, the original stays, the repository copy stays too, and the exit code is 3 or 4. Run the same command again to finish. A file that is imported already is unchanged.
+
+`import` never edits `rustow.toml`, never runs Git, and never uses sudo to read a file. A dry run makes the checks and shows each file, but it cannot see a problem that only the deployment finds, for example a directory that you cannot write.
+
+When a directory such as `~/.config` is a symlink to a place outside `~`, name the file through `~`: `rustow import ~/.config/app/x`. In a shell whose current directory is the real place, a relative path names a file outside `~`, and rustow treats it as a system file.
 
 ## Skipped sources
 

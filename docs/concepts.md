@@ -14,7 +14,7 @@ A rustow repository is a normal Git repository. A file in it deploys to the same
 
 - There are no "packages" and no special names for directories.
 - The directory `rustowroot/` mirrors `/` instead of your home directory. See [system files](system-files.md).
-- Path arguments of commands are always relative to the repository, not to your current directory.
+- Path arguments of commands are relative to the repository, not to your current directory. Only [`rustow import`](cli.md#import) takes normal file paths.
 
 ## The file name selects the mode
 

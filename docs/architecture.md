@@ -12,6 +12,8 @@ rustow has one planner and one executor. Every command that changes files builds
 6. `execute` predicts and executes the plan, or removes. `fsops` does the file operations. A system file that the user cannot write (`Deploy::sudo`, `Removal::sudo`) waits until the end of the run. Then `sudo::call` sends all of them to one `sudo rustow __sudo-helper`, in lock-step frames: after the helper's first line (`sudo::READY`, without it no frame goes out), for each job, a JSON header line (the user's uid, the content length, the job) and the raw content, then one JSON result line back before the next frame. The helper (`sudo::serve_on`) runs `execute::write_dest` or `execute::remove_dest`, the same code as a normal run, as root, with the trust rule of the user. It stops after a job whose result it cannot write. It first refuses a job with a path, a name or a mode out of bounds (`sudo::refused`). A destination that the user cannot read is `Observed::Unreadable` (metadata only); the plan compares it with the state and puts the recorded hash in `Deploy::expect` (`Verdict::Remove` for a removal). The recheck of the executor (`execute::recheck`) reads it, as root in the helper; other content is an `Error::Conflict`, which comes back as `Done::conflict`. A destination in a directory that the user cannot search is `Observed::Hidden` (nothing known): `plan::decide_hidden` creates it without a record, and else compares the desired hash and metadata with the record (`Recorded::Copy`); the recheck (`execute::found_hidden`) accepts only nothing there or the recorded content. On a conflict, `execute::update` still accepts a file with the desired content (`holds_desired`): a run whose client was killed wrote it and recorded nothing.
 7. `execute` records each successful item in the `State` in memory. `app::finish` saves the state file once, at the end of the run. `report` prints the result.
 
+`import` has no deployment of its own. `import::check` checks every path, `import::write` writes the repository copies and `import::register` adds the registrations. Then `app::import_files` builds a normal plan for these sources. `Plan::replace_identical` turns a conflict into an update when the destination is a regular file with exactly the content that rustow deploys. Only `import` calls it. The executor checks the destination again before it replaces it, with the skip policy.
+
 ## Modules
 
 | Module              | Role                                                   |
@@ -36,6 +38,7 @@ rustow has one planner and one executor. Every command that changes files builds
 | `crypto` (age, gpg) | Encryption backends.                                   |
 | `enc`               | `enc` and `enc edit`.                                  |
 | `init`              | `init`.                                                |
+| `import`            | Checks, repository copies and notes of `import`.       |
 | `files`             | `file add/remove/list`.                                |
 | `inspect`           | `diff`, `status`, `check`.                             |
 | `doctor`            | `doctor`.                                              |

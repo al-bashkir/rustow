@@ -44,9 +44,8 @@ This works on macOS (Apple silicon) and on Linux. For other ways, such as releas
 mkdir ~/dotfiles && cd ~/dotfiles
 git init
 rustow init                 # create rustow.toml and the ignore files
-cp ~/.bashrc .bashrc        # put a file in the repository
-rustow apply --dry-run      # show what would happen
-rustow apply --backup       # deploy; save the old ~/.bashrc as a backup
+rustow import -n ~/.bashrc  # show what would happen
+rustow import ~/.bashrc     # move it to the repository, with a link in its place
 rustow status               # check that all is in place
 ```
 
