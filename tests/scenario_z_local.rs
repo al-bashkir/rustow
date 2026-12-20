@@ -183,6 +183,7 @@ fn a_local_file_that_git_would_commit_gets_a_note_until_init() {
         "no local file"
     );
     fx.write(LOCAL, "class = \"work\"\n");
+    fx.write(".gitignore", "/.rustowcache/\nrustow.local.toml/\n"); // Only a directory of that name.
     for args in [&["apply"][..], &["status"]] {
         let out = fx.ok(args);
         assert!(out.stderr.contains(note), "{out:?}");
@@ -192,7 +193,7 @@ fn a_local_file_that_git_would_commit_gets_a_note_until_init() {
     assert!(!fx.ok(&["apply"]).stderr.contains("Git does not ignore"));
     assert_eq!(
         read(&fx.repo.join(".gitignore")),
-        "/.rustowcache/\n/rustow.local.toml\n"
+        "/.rustowcache/\nrustow.local.toml/\n/rustow.local.toml\n"
     );
     assert_eq!(read(&fx.repo.join(LOCAL)), "class = \"work\"\n", "init keeps the file");
 
@@ -265,4 +266,53 @@ fn doctor_shows_the_facts_and_no_variable() {
         "{out:?}"
     );
     assert!(!out.stdout.contains("S3CRET"), "{out:?}");
+}
+
+/// A repository found from the working directory must be safe, also its
+/// local file: it has the last word on each variable of a home template.
+#[test]
+fn a_found_repository_with_a_local_file_that_others_can_change_is_refused() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut fx = Fixture::new();
+    fx.write("rustow.toml", "version = 1\n");
+    fx.write(".t.tmpl", "{{ vars.x }}\n");
+    let local = fx.write(LOCAL, "vars = { x = 1 }\n");
+    std::fs::set_permissions(&local, std::fs::Permissions::from_mode(0o666)).unwrap();
+    fx.env_repo = false;
+    let out = fx.run(&["apply"]);
+    assert_eq!(out.code, 2, "{out:?}");
+    assert!(
+        out.stderr
+            .contains(&format!("{} is writable by others", local.display())),
+        "{out:?}"
+    );
+    assert!(!fx.home_path(".t").exists());
+    std::fs::set_permissions(&local, std::fs::Permissions::from_mode(0o600)).unwrap();
+    fx.ok(&["apply"]);
+
+    // The local file alone does not mark a repository.
+    std::fs::remove_file(fx.repo.join("rustow.toml")).unwrap();
+    let out = fx.run(&["apply"]);
+    assert_eq!(out.code, 2, "{out:?}");
+    assert!(!out.stderr.contains("is writable"), "{out:?}");
+}
+
+#[test]
+fn a_local_file_that_the_user_cannot_read_is_an_error() {
+    use std::os::unix::fs::PermissionsExt;
+    if nix::unistd::geteuid().is_root() {
+        eprintln!("SKIP: root reads every file");
+        return;
+    }
+    let fx = Fixture::new();
+    fx.write(".bashrc", "b\n");
+    let local = fx.write(LOCAL, "class = \"work\"\n");
+    std::fs::set_permissions(&local, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let out = fx.run(&["apply"]);
+    assert_eq!(out.code, 2, "{out:?}");
+    assert!(
+        out.stderr.contains(LOCAL) && out.stderr.contains("Permission denied"),
+        "{out:?}"
+    );
+    assert!(!fx.home_path(".bashrc").exists());
 }

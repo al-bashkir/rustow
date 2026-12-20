@@ -19,11 +19,12 @@ pub const CONFIG_FILE: &str = "rustow.toml";
 /// Git, and it never deploys (`Ignore::is_reserved`).
 pub const LOCAL_FILE: &str = "rustow.local.toml";
 pub const SCHEMA_VERSION: u32 = 1;
-/// The largest `rustow.toml` or `.rustowignore` that rustow reads.
+/// The largest input file (`rustow.toml`, `rustow.local.toml`, `.rustowignore`,
+/// `.gitignore`, os-release) that rustow reads.
 pub const MAX_FILE_SIZE: u64 = 16 << 20;
 
-/// The text of the configuration file `path` (`rustow.toml` or
-/// `.rustowignore`), read with `flags`; `None` when it does not exist. Any
+/// The text of the configuration file `path` (`rustow.toml`,
+/// `rustow.local.toml`, an ignore file), read with `flags`; `None` when it does not exist. Any
 /// other problem, also one to open or read it, is a configuration error
 /// that names the file and the cause.
 pub fn read_config_file(path: &Path, flags: OFlag) -> Result<Option<String>> {

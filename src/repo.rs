@@ -107,9 +107,7 @@ impl Context {
         let home = canonical_dir(&env.home, "HOME")?;
         let root = find_root(opts, env, &mut notices, false)?;
         check_root(&root)?;
-        let local = Local::load(&root)?;
-        notices.extend(local.as_ref().and_then(|_| leak_notice(&root)));
-        let local = local.unwrap_or_default();
+        let local = load_local(&root, &mut notices)?;
         let host = Host::current(local.class);
         let mut config = Config::load(&root)?;
         config.apply_host(&host, &local.vars);
@@ -312,6 +310,15 @@ fn moved_notices(state_dir: &Path, repo_id: &str) -> Vec<String> {
         .collect()
 }
 
+/// The local file of `root` (empty when there is none), with a notice when Git would commit it.
+fn load_local(root: &Path, notices: &mut Vec<String>) -> Result<Local> {
+    let Some(local) = Local::load(root)? else {
+        return Ok(Local::default());
+    };
+    notices.extend(leak_notice(root));
+    Ok(local)
+}
+
 /// A notice when Git would commit the local file, which can hold private
 /// values: `.gitignore` of the repository does not exclude it.
 fn leak_notice(root: &Path) -> Option<String> {
@@ -391,10 +398,11 @@ fn marked_ancestor(cwd: &Path) -> Result<Option<PathBuf>> {
         return Ok(None);
     };
     let me = nix::unistd::geteuid().as_raw();
-    let present = markers.map(|m| dir.join(m)).filter(|p| p.exists());
+    // The local file marks no repository, but it decides the variables of this one.
+    let files = markers.chain([LOCAL_FILE]).map(|m| dir.join(m));
     // The directory itself too: it is the repository, also when a marker is a symlink or is gone.
     match std::iter::once(dir.to_path_buf())
-        .chain(present)
+        .chain(files.filter(|p| p.exists()))
         .find_map(|p| crate::fsops::trust_cache(&p, me).err())
     {
         Some(why) => Err(Error::Usage(format!(
