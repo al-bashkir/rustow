@@ -57,6 +57,7 @@ By default rustow leaves each conflict, deploys the rest and exits with code 3. 
 | --------------------- | ------------------------------------------------------- |
 | (default) `skip`      | Leave the conflicts. Deploy the other items.            |
 | `--on-conflict abort` | Change nothing if any item conflicts.                   |
+| `--on-conflict ask`   | Ask about each conflict, then make the changes.         |
 | `--backup`            | Move the old file to the backup directory. Then deploy. |
 | `--force`             | Replace the old file.                                   |
 

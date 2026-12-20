@@ -36,7 +36,7 @@ The other tools change over time. This page was written in November 2026 from th
 | Import an existing file   | Yes, `import`                             | Partly (`--adopt`) | Yes, `add`         | No               | Yes, `add` (stays in place) | Yes, `push`       |
 | Show changes before apply | Yes, `--dry-run` and `diff`               | Yes (`-n`)         | Yes, `diff`        | Yes, `-d`        | Yes, via Git                | Yes, `status`     |
 | Records what it deployed  | Yes, state file                           | No                 | Yes                | Yes, cache       | Git                         | Yes, checks links |
-| Conflict handling         | Skip, abort, backup, force                | Abort              | Prompt             | Skip or force    | Git rules                   | Not stated        |
+| Conflict handling         | Ask, skip, abort, backup, force           | Abort              | Prompt             | Skip or force    | Git rules                   | Not stated        |
 | Run scripts and hooks     | No                                        | No                 | Yes                | Yes              | Yes (bootstrap, hooks)      | Yes (hooks)       |
 
 Notes:
@@ -58,7 +58,7 @@ rustow takes the symlink model from Stow, including directory folding. The diffe
 - **Layout.** Stow wants a directory for each package: `stow/vim/.vimrc`. rustow has one flat tree that mirrors `~`. You use `.rustowignore` and `[[global_rules]]` to leave files out on some hosts.
 - **Beyond links.** Stow has no templates, no encryption and no copies. rustow has all three.
 - **State.** Stow keeps no record. rustow keeps a state file and also checks the file system before every change. So it knows which links are its own and can remove them.
-- **Conflicts.** Stow stops. rustow deploys everything that is safe and lists the rest. `--on-conflict abort` gives you the Stow behavior.
+- **Conflicts.** Stow stops. rustow deploys everything that is safe and lists the rest. `--on-conflict ask` asks about each one. `--on-conflict abort` gives you the Stow behavior.
 - **System files.** With Stow you run `sudo stow -t /` yourself. rustow runs as you and asks `sudo` only for the files that need it.
 
 ### chezmoi

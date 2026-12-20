@@ -47,7 +47,7 @@ rustow lists each action and changes nothing. The imported `~/.bashrc` is in pla
 rustow apply --backup
 ```
 
-`--backup` moves your old `~/.config/git/ignore` to a backup directory first. Then rustow makes it a symlink to the file in the repository. Without `--backup`, rustow leaves the conflicting file, deploys the other items and exits with code 3.
+`--backup` moves your old `~/.config/git/ignore` to a backup directory first. Then rustow makes it a symlink to the file in the repository. Without `--backup`, rustow leaves the conflicting file, deploys the other items and exits with code 3. To decide for each file, use `--on-conflict ask`.
 
 Check the result:
 

@@ -59,13 +59,36 @@ A relative path in `--repo`, `RUSTOW_REPO`, `--target` or `--root-target` starts
 
 `apply`, `link`, `file apply`, `template apply` and bare `rustow` take these options. Put them after the command: `rustow apply --backup`. Before a command, they exit 2. Other commands do not take them.
 
-| Option                         | Meaning                                           |
-| ------------------------------ | ------------------------------------------------- |
-| `-b`, `--backup`               | Same as `--on-conflict backup`.                   |
-| `-f`, `--force`                | Same as `--on-conflict overwrite`.                |
-| `-c`, `--on-conflict <POLICY>` | `skip` (default), `abort`, `backup`, `overwrite`. |
+| Option                         | Meaning                                                                                                                         |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------- |
+| `-b`, `--backup`               | Same as `--on-conflict backup`.                                                                                                 |
+| `-f`, `--force`                | Same as `--on-conflict overwrite`.                                                                                              |
+| `-c`, `--on-conflict <POLICY>` | `ask`, `skip`, `abort`, `backup` or `overwrite`. Default: [`defaults.on_conflict`](configuration.md#defaults), normally `skip`. |
 
 `unlink` and `undeploy` take only `--on-conflict skip` and `--on-conflict abort`. `state export` takes `-f` (`--force`) to replace FILE.
+
+### Ask about each conflict
+
+`--on-conflict ask` asks about each conflict that `--backup` or `--force` can resolve:
+
+```text
+conflict 1 of 3: ~/.bashrc  <- .bashrc (link): existing destination is not managed by rustow
+[s]kip, [b]ackup, [o]verwrite, [d]iff, [q]uit? (S, B, O: also for all others) [s]
+```
+
+| Answer        | Effect                                                                               |
+| ------------- | ------------------------------------------------------------------------------------ |
+| `s` or Enter  | Leave this destination.                                                              |
+| `b`           | Move it to the backup directory, then deploy.                                        |
+| `o`           | Replace it.                                                                          |
+| `S`, `B`, `O` | The same answer for this conflict and all that follow.                               |
+| `d`           | Show what `rustow diff` shows for it, then ask again. This can show private content. |
+| `q` or Ctrl-D | Stop. Nothing changed. Exit 3.                                                       |
+| Ctrl-C        | Stop. Nothing changed. Exit 130.                                                     |
+
+All questions come before the first change. Other conflicts, for example a directory in the way, get no question, and rustow reports them. If a file changes after its question, that item fails and the file stays.
+
+The questions need a terminal on standard input and text output. Without them (or with `--json`), `--on-conflict ask` exits 2 before any change, and `on_conflict = "ask"` in [`[defaults]`](configuration.md#defaults) acts as `skip`. A dry run asks nothing. `import` never asks.
 
 ## Commands
 
@@ -105,9 +128,9 @@ Path arguments are repository-relative. They are never relative to the current d
 | 0    | Success, or clean.                                                                                                                                                                 |
 | 1    | Differences found (`diff`, `status`, `check`). `doctor` uses 1 for a failed check.                                                                                                 |
 | 2    | Usage or configuration error. A problem with one source is a warning, not exit 2.                                                                                                  |
-| 3    | Conflicts. The default policy deployed the other items. Under `--on-conflict abort` nothing changed.                                                                               |
+| 3    | Conflicts. The default policy deployed the other items. Under `--on-conflict abort`, or after `q` at a question, nothing changed.                                                  |
 | 4    | Runtime or partial failure. This includes render failure, decrypt failure, a destination directory that you cannot write, a state file that rustow cannot write, and interruption. |
-| 130  | A second SIGINT, SIGTERM or SIGHUP while rustow changes files. rustow exits at once.                                                                                               |
+| 130  | A second SIGINT, SIGTERM or SIGHUP while rustow changes files. rustow exits at once. Also the first one at a question.                                                             |
 | 141  | The reader of the output closed the pipe, for example `rustow status \| head`.                                                                                                     |
 
 rustow catches SIGINT, SIGTERM and SIGHUP only while it changes files: in `apply`, `link`, `file apply`, `template apply`, `import`, `unlink` and `undeploy` after the plan, and in `enc edit`. The first signal stops the run between items (exit 4). A second signal exits at once with 130. At any other time, for example while rustow plans or in a command that only reads, a signal ends rustow with the default action of the signal. The shell then shows 128 plus the number of the signal: 130 for SIGINT, 129 for SIGHUP and 143 for SIGTERM.
