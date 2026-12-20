@@ -95,14 +95,7 @@ pub fn check(ctx: &Context, env: &Env, state: &State, discovery: &Discovery, arg
             continue;
         }
         let kind = kind(args, scope, ctx.config.defaults.mode)?;
-        let rel = match kind {
-            Kind::Template => rel.with_file_name(&format!("{}{}", rel.file_name(), ctx.config.template_extension)),
-            _ => rel,
-        };
-        let path = match scope {
-            Scope::Home => rel,
-            Scope::Root => RelPath::parse(ROOT_DIR)?.join(&rel),
-        };
+        let path = repo_path(ctx, kind, scope, rel)?;
         let import = check_file(ctx, kind, scope, path, dest)?;
         if batch.imports.iter().all(|i| i.source.path != import.source.path) {
             batch.imports.push(import);
@@ -112,9 +105,19 @@ pub fn check(ctx: &Context, env: &Env, state: &State, discovery: &Discovery, arg
     Ok(batch)
 }
 
+/// The repository path that deploys to `rel` below the target of `scope`.
+fn repo_path(ctx: &Context, kind: Kind, scope: Scope, rel: RelPath) -> Result<RelPath> {
+    let rel = match kind {
+        Kind::Template => rel.with_file_name(&format!("{}{}", rel.file_name(), ctx.config.template_extension)),
+        _ => rel,
+    };
+    Ok(match scope {
+        Scope::Home => rel,
+        Scope::Root => RelPath::parse(ROOT_DIR)?.join(&rel),
+    })
+}
+
 /// The scope of the file `arg`, and its path below the target of the scope.
-/// The path as written comes first, so a symlinked directory above the
-/// file (`~/.config`, `/etc` on macOS) keeps its name; then the real path.
 fn locate(ctx: &Context, env: &Env, arg: &Path) -> Result<(Scope, RelPath)> {
     let usage = |why: &str| Error::Usage(format!("'{}' {why}", arg.display()));
     let given = env.absolute(arg)?;
@@ -127,18 +130,7 @@ fn locate(ctx: &Context, env: &Env, arg: &Path) -> Result<(Scope, RelPath)> {
     if real.starts_with(&ctx.cache_dir) || real.starts_with(&ctx.state_dir) {
         return Err(usage("is inside the cache or the state directory of rustow"));
     }
-    // HOME can name the home target through a symlink.
-    let home = (ctx.home == ctx.home_target).then(|| normalize(&env.home));
-    let bases = [
-        (&written, Some(&ctx.home_target), Scope::Home),
-        (&written, home.as_ref(), Scope::Home),
-        (&real, Some(&ctx.home_target), Scope::Home),
-        (&written, Some(&ctx.root_target), Scope::Root),
-        (&real, Some(&ctx.root_target), Scope::Root),
-    ];
-    let (scope, rel) = bases
-        .into_iter()
-        .find_map(|(path, base, scope)| Some((scope, path.strip_prefix(base?).ok()?)))
+    let (scope, rel) = below_target(ctx, env, &written, &real)
         .ok_or_else(|| usage("is not below the home target or the root target"))?;
     let rel = rel.to_str().ok_or_else(|| usage("is not valid UTF-8"))?;
     let rel = RelPath::parse(rel)?;
@@ -148,6 +140,23 @@ fn locate(ctx: &Context, env: &Env, arg: &Path) -> Result<(Scope, RelPath)> {
         Ok(m) if (m.dev(), m.ino()) == (found.dev(), found.ino()) => Ok((scope, rel)),
         _ => Err(usage(&format!("is not {}; pass the path without '..'", dest.display()))),
     }
+}
+
+/// The scope of a file, and its path below the target of the scope. The path
+/// as written comes first, so a symlinked directory above the file
+/// (`~/.config`, `/etc` on macOS) keeps its name; then the real path.
+fn below_target<'a>(ctx: &Context, env: &Env, written: &'a Path, real: &'a Path) -> Option<(Scope, &'a Path)> {
+    // HOME can name the home target through a symlink.
+    let home = (ctx.home == ctx.home_target).then(|| normalize(&env.home));
+    [
+        (written, Some(&ctx.home_target), Scope::Home),
+        (written, home.as_ref(), Scope::Home),
+        (real, Some(&ctx.home_target), Scope::Home),
+        (written, Some(&ctx.root_target), Scope::Root),
+        (real, Some(&ctx.root_target), Scope::Root),
+    ]
+    .into_iter()
+    .find_map(|(path, base, scope)| Some((scope, path.strip_prefix(base?).ok()?)))
 }
 
 /// `path` with its directory resolved; the last component stays as it is.
@@ -213,18 +222,24 @@ fn template_text(ctx: &Context, scope: Scope, path: &RelPath, bytes: &[u8], mode
         ))
     };
     let content = template::text(path.as_str(), bytes).map_err(|e| refused(&e))?;
-    let copy = scope == Scope::Root || ctx.config.defaults.mode == DefaultMode::Copy;
-    let loses_mode = mode & 0o111 != 0 || (copy && mode != 0o644);
-    // Metadata has one home: a [[template_rules]] entry that sets some wins.
-    let text = match loses_mode && ctx.config.template_meta(path).is_none() {
-        true => format!("{MODE_LINE}{mode:04o}\" %}}\n{content}"),
-        false => content.to_owned(),
-    };
+    let text = mode_line(ctx, scope, path, mode) + content;
     let context = template::context(&ctx.config.vars, &ctx.home_target);
     let rendered = template::render_plain(path.as_str(), &text, &context).map_err(|e| refused(&e))?;
     match rendered.as_bytes() == bytes {
         true => Ok(text),
         false => Err(refused("the rendered text differs from the file")),
+    }
+}
+
+/// The line that keeps `mode`, or nothing when the deployed file gets that
+/// mode without it.
+fn mode_line(ctx: &Context, scope: Scope, path: &RelPath, mode: u32) -> String {
+    let copy = scope == Scope::Root || ctx.config.defaults.mode == DefaultMode::Copy;
+    let loses_mode = mode & 0o111 != 0 || (copy && mode != 0o644);
+    // Metadata has one home: a [[template_rules]] entry that sets some wins.
+    match loses_mode && ctx.config.template_meta(path).is_none() {
+        true => format!("{MODE_LINE}{mode:04o}\" %}}\n"),
+        false => String::new(),
     }
 }
 
@@ -256,13 +271,7 @@ fn owner_allowed(uid: u32, scope: Scope, me: u32) -> bool {
 /// The source at the repository path `path`, which must deploy back to `dest`.
 fn check_source(ctx: &Context, kind: Kind, scope: Scope, path: &RelPath, dest: &Path) -> Result<Source> {
     let refused = |why: String| Error::Usage(format!("'{path}' {why}"));
-    if ctx.ignore.is_reserved(path, false) {
-        return Err(refused("is reserved by rustow and is never deployed".into()));
-    }
-    if ctx.ignore.is_ignored(path, false) {
-        let by = ctx.ignore.ignoring_rule(path, false).unwrap_or(IGNORE_FILE);
-        return Err(refused(format!("is ignored by {by}")));
-    }
+    check_not_ignored(ctx, path)?;
     let elsewhere = |why: String| refused(format!("would not deploy back to {}: {why}", dest.display()));
     let mut config = ctx.config.clone();
     if kind == Kind::Copy {
@@ -278,6 +287,19 @@ fn check_source(ctx: &Context, kind: Kind, scope: Scope, path: &RelPath, dest: &
     }
     check_parents(ctx, path)?;
     Ok(source)
+}
+
+/// rustow never deploys a reserved or an ignored path.
+fn check_not_ignored(ctx: &Context, path: &RelPath) -> Result<()> {
+    let refused = |why: String| Err(Error::Usage(format!("'{path}' {why}")));
+    if ctx.ignore.is_reserved(path, false) {
+        return refused("is reserved by rustow and is never deployed".into());
+    }
+    if ctx.ignore.is_ignored(path, false) {
+        let by = ctx.ignore.ignoring_rule(path, false).unwrap_or(IGNORE_FILE);
+        return refused(format!("is ignored by {by}"));
+    }
+    Ok(())
 }
 
 /// Each directory above `path` that the repository has must be a real one:
