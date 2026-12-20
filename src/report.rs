@@ -246,7 +246,7 @@ impl Printer {
 
     fn verb(&self, action: Action) -> String {
         let tone = match action {
-            Action::Create | Action::Update | Action::Replace | Action::Remove => Tone::Change,
+            Action::Create | Action::Update | Action::Replace | Action::Remove | Action::Import => Tone::Change,
             Action::Adopt | Action::Metadata | Action::Forget | Action::Orphaned => Tone::Note,
             Action::Conflict | Action::Skip => Tone::Warn,
             Action::Fail => Tone::Error,

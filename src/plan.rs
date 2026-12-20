@@ -417,6 +417,24 @@ pub struct Plan {
     pub items: Vec<PlanItem>,
 }
 
+impl Plan {
+    /// For `import`: a conflict with a regular file that already has the
+    /// content which rustow deploys becomes an update. The executor checks
+    /// the file again, then replaces it with one rename. Any other
+    /// conflict stays, also one on the cache entry.
+    pub fn replace_identical(&mut self) {
+        for item in &mut self.items {
+            if let Step::Deploy(d) = &mut item.step
+                && matches!(d.decision, Decision::Conflict(c) if c.resolvable())
+                && let Observed::File { hash, .. } = &d.observed
+                && hash == d.record.applied_hash.as_ref().unwrap_or(&d.record.source_hash)
+            {
+                d.decision = Decision::Update;
+            }
+        }
+    }
+}
+
 /// What the desired destination looks like for one source.
 struct Want {
     desired: Desired,
@@ -2149,5 +2167,77 @@ mod tests {
         };
         assert_eq!(resolve_meta(&meta(None, Some(name))).unwrap().gid, Some(gid));
         assert!(resolve_meta(&meta(Some(name), None)).is_err());
+    }
+
+    /// The deploy of a link to content `new` over `observed`.
+    fn over(decision: Decision, observed: Observed) -> Plan {
+        let dir = tempfile::tempdir().unwrap();
+        let mut d = crate::execute::tests::create(&dir.path().join("a"), Desired::Symlink("t".into()), None);
+        d.record.source_hash = Hash::of(b"new");
+        (d.decision, d.observed) = (decision, observed);
+        let path = RelPath::parse("a").unwrap();
+        Plan {
+            items: vec![PlanItem {
+                source: Source {
+                    dest: path.clone(),
+                    path,
+                    scope: Scope::Home,
+                    mode: Mode::Link,
+                },
+                dest: "/h/a".into(),
+                step: Step::Deploy(Box::new(d)),
+            }],
+        }
+    }
+
+    fn deploy_of(plan: &mut Plan) -> &mut Deploy {
+        match &mut plan.items[0].step {
+            Step::Deploy(d) => d,
+            step => panic!("{step:?}"),
+        }
+    }
+
+    #[test]
+    fn replace_identical_accepts_only_the_content_that_would_be_deployed() {
+        use super::Conflict as C;
+        for (before, observed, after) in [
+            (Conflict(C::Unmanaged), file("new"), Update),
+            (Conflict(C::Modified), file("new"), Update),
+            (Conflict(C::FileToSymlink), file("new"), Update),
+            (Conflict(C::Unmanaged), file("other"), Conflict(C::Unmanaged)),
+            (
+                Conflict(C::Unmanaged),
+                Observed::Symlink("new".into()),
+                Conflict(C::Unmanaged),
+            ),
+            (Conflict(C::Directory), Observed::Dir, Conflict(C::Directory)),
+            (Adopt, file("new"), Adopt),
+            (Create, Observed::Missing, Create),
+        ] {
+            let mut plan = over(before, observed);
+            plan.replace_identical();
+            assert_eq!(deploy_of(&mut plan).decision, after, "{before:?}");
+        }
+    }
+
+    /// A rendered file compares with the render, not with the template,
+    /// and an edited cache entry stays a conflict.
+    #[test]
+    fn replace_identical_compares_the_rendered_content_and_keeps_a_cache_conflict() {
+        let edited = Conflict(super::Conflict::Modified);
+        let mut plan = over(Conflict(super::Conflict::Unmanaged), file("rendered"));
+        let d = deploy_of(&mut plan);
+        d.record.applied_hash = Some(Hash::of(b"rendered"));
+        d.cache = Some(CacheWrite {
+            path: "/c/a".into(),
+            hash: Hash::of(b"rendered"),
+            content: Content::Generated(Zeroizing::new(b"rendered".to_vec())),
+            observed: file("edit"),
+            decision: edited,
+        });
+        plan.replace_identical();
+        let d = deploy_of(&mut plan);
+        assert_eq!(d.decision, Update);
+        assert_eq!(d.cache.as_ref().unwrap().decision, edited);
     }
 }

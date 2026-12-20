@@ -53,6 +53,7 @@ const TAKES: &[(&str, &[&[&str]])] = &[
     ("undeploy", &[PLACE, ITEMS, DRY]),
     ("undeploy orphaned", &[PLACE, ITEMS, DRY]),
     ("init", &[PLACE, ITEMS, DRY]),
+    ("import", &[PLACE, ITEMS, DRY]),
     ("file add", &[PLACE, COLOR, DRY]),
     ("file remove", &[PLACE, COLOR, DRY]),
     ("cache clean", &[PLACE, COLOR, DRY]),
@@ -220,6 +221,8 @@ pub enum Command {
     Unlink(RemovalArgs),
     /// Prepare a new or existing repository (config, ignore files, private cache); deploys nothing
     Init,
+    /// Put existing files into the repository and link them back
+    Import(ImportArgs),
     /// Manage sources deployed by copying instead of symlinking
     #[command(subcommand)]
     File(FileCommand),
@@ -396,6 +399,13 @@ pub struct Paths {
     /// Repository-relative files or directories (default: all)
     #[arg(value_name = "PATH", add = ArgValueCompleter::new(crate::complete::any))]
     pub paths: Vec<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct ImportArgs {
+    /// Existing files, relative to the current directory
+    #[arg(value_name = "PATH", required = true, value_hint = clap::ValueHint::FilePath)]
+    pub paths: Vec<PathBuf>,
 }
 
 #[derive(Debug, Args)]

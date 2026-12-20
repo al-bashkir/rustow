@@ -4,8 +4,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use crate::cli::{
-    CacheCommand, Cli, Command, Conflict, DeployArgs, EncArgs, EncCommand, FileCommand, Global, RemovalArgs,
-    StateCommand, StatusArgs, TemplateCommand, UndeployArgs, UndeployCommand,
+    CacheCommand, Cli, Command, Conflict, DeployArgs, EncArgs, EncCommand, FileCommand, Global, ImportArgs,
+    RemovalArgs, StateCommand, StatusArgs, TemplateCommand, UndeployArgs, UndeployCommand,
 };
 use crate::config::DefaultMode;
 use crate::error::{Error, Result};
@@ -16,7 +16,7 @@ use crate::repo::{Context, Env, GlobalOpts};
 use crate::report::{Listed, Printer, RunKind};
 use crate::source::{Discovery, Mode, Selector, Skipped, Source};
 use crate::state::{self, Lock, Registration, State};
-use crate::{files, fsops, inspect};
+use crate::{files, fsops, import, inspect};
 
 /// Runs the parsed command and returns the process exit code.
 pub fn run(cli: Cli) -> Result<i32> {
@@ -30,6 +30,7 @@ pub fn run(cli: Cli) -> Result<i32> {
         Command::Link(a) => deploy(g, &env, p, &a, Selector::Link),
         Command::Unlink(a) => undeploy(g, &env, p, &a, Selector::Link, Removing::Selected { ask: false }),
         Command::Init => init_cmd(g, &env, p),
+        Command::Import(a) => import_cmd(g, &env, p, &a),
         Command::File(c) => file_cmd(g, &env, p, c),
         Command::Template(c) => template_cmd(g, &env, p, c),
         Command::Diff(a) => diff_cmd(g, &env, p, &a.paths, Selector::All),
@@ -427,6 +428,19 @@ fn deploy(g: &Global, env: &Env, printer: &mut Printer, a: &DeployArgs, selector
         let others = removing.into_iter().chain(orphaned).collect();
         return Ok(unrun(&plan, policy, others, g.dry_run, printer));
     }
+    let mut items = run_plan(&ctx, plan, unwanted, policy, &mut state)?;
+    items.extend(orphaned);
+    finish(&ctx, &mut state, held.as_ref(), printer, &items)
+}
+
+/// Executes `plan` and the removals `unwanted`, with a backup directory of this run.
+fn run_plan(
+    ctx: &Context,
+    plan: Plan,
+    unwanted: Vec<plan::Removal>,
+    policy: Policy,
+    state: &mut State,
+) -> Result<Vec<ItemReport>> {
     let stop = interrupt_flag()?;
     let backup_dir =
         ctx.state_dir
@@ -439,9 +453,36 @@ fn deploy(g: &Global, env: &Env, printer: &mut Printer, a: &DeployArgs, selector
         cache_dir: &ctx.cache_dir,
         stop: &stop,
     };
-    let mut items = execute::execute(plan, unwanted, &run, &mut state);
-    items.extend(orphaned);
-    finish(&ctx, &mut state, held.as_ref(), printer, &items)
+    Ok(execute::execute(plan, unwanted, &run, state))
+}
+
+/// Writes the repository copies of the checked files, then deploys them as
+/// `apply` does. A dry run stops after the checks.
+fn import_cmd(g: &Global, env: &Env, p: &mut Printer, a: &ImportArgs) -> Result<i32> {
+    let mut ctx = open(g, env, p)?;
+    let held = lock_run(&ctx, p, g.dry_run, true)?;
+    let mut state = ctx.load_state()?;
+    let batch = import::check(&ctx, env, &state, a)?;
+    if g.dry_run {
+        p.items(&import::predicted(&ctx, batch), RunKind::DryRun);
+        return Ok(0);
+    }
+    let mut items = import_files(&ctx, &mut state, &batch)?;
+    items.extend(batch.done);
+    finish(&ctx, &mut state, held.as_ref(), p, &items)
+}
+
+fn import_files(ctx: &Context, state: &mut State, batch: &import::Batch) -> Result<Vec<ItemReport>> {
+    let paths: Vec<String> = batch.imports.iter().map(|i| i.source.path.to_string()).collect();
+    if paths.is_empty() {
+        return Ok(Vec::new()); // No path would select every source.
+    }
+    import::write(ctx, batch)?;
+    let discovery = ctx.discover()?;
+    let mut plan = plan::build(ctx, &discovery, &ctx.select(&discovery, &paths)?, state, true)?;
+    plan.replace_identical();
+    let items = run_plan(ctx, plan, Vec::new(), Policy::Skip, state)?;
+    Ok(items.into_iter().map(import::report).collect())
 }
 
 /// True when a deploy run must change nothing: a dry run, or a conflict or

@@ -47,6 +47,8 @@ pub enum Action {
     Replace,
     Remove,
     Forget,
+    /// `import`: the file is in the repository, and the original is deployed from it.
+    Import,
     Conflict,
     Skip,
     Fail,
@@ -65,6 +67,7 @@ impl Action {
             Action::Replace => "replace",
             Action::Remove => "remove",
             Action::Forget => "forget",
+            Action::Import => "import",
             Action::Conflict => "conflict",
             Action::Skip => "skip",
             Action::Fail => "error",
@@ -76,7 +79,7 @@ impl Action {
     pub fn changes(self) -> bool {
         matches!(
             self,
-            Action::Create | Action::Update | Action::Metadata | Action::Replace | Action::Remove
+            Action::Create | Action::Update | Action::Metadata | Action::Replace | Action::Remove | Action::Import
         )
     }
 }

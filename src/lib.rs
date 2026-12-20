@@ -21,6 +21,7 @@ pub mod fold;
 pub mod fsops;
 pub mod hash;
 pub mod ignore;
+pub mod import;
 pub mod init;
 pub mod inspect;
 pub mod paths;

@@ -213,3 +213,12 @@ fn completions_print_a_script_that_calls_rustow() {
         assert!(script.contains("RUSTOW_COMPLETE"), "{shell}: {script}");
     }
 }
+
+/// The paths of `import` are files anywhere, not repository sources.
+#[test]
+fn import_completes_files_of_the_working_directory() {
+    let mut fx = repo();
+    write_file(&fx.home_path("notes.txt"), "n\n");
+    fx.cwd = fx.home.clone();
+    assert_eq!(complete(&fx, &["import", "no"]), ["notes.txt"]);
+}
