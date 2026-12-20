@@ -10,7 +10,7 @@ use std::path::Path;
 use ::ignore::gitignore::{Gitignore, GitignoreBuilder};
 use nix::fcntl::OFlag;
 
-use crate::config::{CONFIG_FILE, GlobalRule, read_config_file};
+use crate::config::{CONFIG_FILE, GlobalRule, LOCAL_FILE, read_config_file};
 use crate::error::{Error, Result};
 use crate::paths::RelPath;
 use crate::template::Host;
@@ -44,7 +44,7 @@ fn read_ignore_file(file: &Path) -> Result<String> {
 }
 
 /// Root-level files that are never sources.
-const RESERVED_ROOT_FILES: [&str; 3] = [".gitignore", crate::config::CONFIG_FILE, IGNORE_FILE];
+const RESERVED_ROOT_FILES: [&str; 4] = [".gitignore", CONFIG_FILE, LOCAL_FILE, IGNORE_FILE];
 
 pub struct Ignore {
     matcher: Gitignore,
@@ -173,13 +173,14 @@ mod tests {
     #[test]
     fn reserved_always_excluded_even_with_negation() {
         let (_d, ig) = with_rules(
-            "!.git\n!.git/**\n!.gitignore\n!rustow.toml\n!.rustowignore\n!.rustowcache/\n!.rustowcache/**\n",
+            "!.git\n!.git/**\n!.gitignore\n!rustow.toml\n!rustow.local.toml\n!.rustowignore\n!.rustowcache/\n!.rustowcache/**\n",
         );
         for (p, dir) in [
             (".git", true),
             (".git/config", false),
             (".gitignore", false),
             ("rustow.toml", false),
+            ("rustow.local.toml", false),
             (".rustowignore", false),
             (".rustowcache", true),
             (".rustowcache/rendered/x", false),

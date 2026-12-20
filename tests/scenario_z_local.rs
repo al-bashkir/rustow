@@ -146,3 +146,60 @@ fn a_local_file_that_is_no_readable_file_is_an_error() {
     fx.ok(&["apply"]);
     assert_eq!(read(&fx.home_path(".t")), "work\n");
 }
+
+/// The local file can hold private values: nothing deploys it.
+#[test]
+fn the_local_file_never_deploys() {
+    let fx = Fixture::new();
+    fx.write(".rustowignore", "!rustow.local.toml\n");
+    fx.write(LOCAL, "[vars]\nx = 1\n");
+    fx.write(".bashrc", "b\n");
+    fx.ok(&["apply"]);
+    assert!(is_symlink(&fx.home_path(".bashrc")));
+    assert!(!fx.home_path(LOCAL).exists());
+    for args in [&["apply", LOCAL][..], &["file", "add", LOCAL], &["link", LOCAL]] {
+        let out = fx.run(args);
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(out.stderr.contains("is reserved"), "{out:?}");
+    }
+    // `import ~/rustow.local.toml` would put the file at this place.
+    std::fs::remove_file(fx.repo.join(LOCAL)).unwrap();
+    let file = fx.write_home(LOCAL, "mine\n");
+    let out = fx.run(&["import", file.to_str().unwrap()]);
+    assert_eq!(out.code, 2, "{out:?}");
+    assert!(out.stderr.contains("is reserved"), "{out:?}");
+    assert_eq!(read(&file), "mine\n");
+}
+
+#[test]
+fn a_local_file_that_git_would_commit_gets_a_note_until_init() {
+    let note = "note: Git does not ignore rustow.local.toml; run `rustow init` to add it to .gitignore";
+    let fx = Fixture::new();
+    fx.write("rustow.toml", "version = 1\n");
+    fx.write(".gitignore", "/.rustowcache/\n");
+    fx.write(".bashrc", "b\n");
+    assert!(
+        !fx.ok(&["apply"]).stderr.contains("Git does not ignore"),
+        "no local file"
+    );
+    fx.write(LOCAL, "class = \"work\"\n");
+    for args in [&["apply"][..], &["status"]] {
+        let out = fx.ok(args);
+        assert!(out.stderr.contains(note), "{out:?}");
+    }
+    let init = fx.ok(&["init"]);
+    assert!(init.stdout.contains("added /rustow.local.toml"), "{init:?}");
+    assert!(!fx.ok(&["apply"]).stderr.contains("Git does not ignore"));
+    assert_eq!(
+        read(&fx.repo.join(".gitignore")),
+        "/.rustowcache/\n/rustow.local.toml\n"
+    );
+    assert_eq!(read(&fx.repo.join(LOCAL)), "class = \"work\"\n", "init keeps the file");
+
+    // Git does not read a .gitignore that is a symlink.
+    let target = write_file(&fx.base.join("ignore"), "rustow.local.toml\n");
+    std::fs::remove_file(fx.repo.join(".gitignore")).unwrap();
+    std::os::unix::fs::symlink(target, fx.repo.join(".gitignore")).unwrap();
+    let out = fx.ok(&["apply"]);
+    assert!(out.stderr.contains(note), "{out:?}");
+}

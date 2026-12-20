@@ -34,16 +34,16 @@ pub fn ensure_init(text: &str) -> Result<Option<String>> {
     Ok(updated)
 }
 
-/// Appends `/<dir>/` to gitignore-style `text` unless its own rules
-/// already exclude the whole `dir` subtree (built-in rules do not count).
-pub fn ensure_ignore_entry(text: &str, dir: &RelPath) -> Option<String> {
+/// Appends the entry of `path` to gitignore-style `text` unless its own rules
+/// already exclude `path`, a directory with its subtree (built-in rules do not count).
+pub fn ensure_ignore_entry(text: &str, path: &RelPath, is_dir: bool) -> Option<String> {
     let mut builder = GitignoreBuilder::new("/");
     // Past MAX_RULES lines, a matcher costs too much memory.
     for line in text.lines().take(crate::ignore::MAX_RULES) {
         // Git skips invalid patterns; so do we.
         let _ = builder.add_line(None, line);
     }
-    if builder.build().is_ok_and(|m| crate::ignore::excludes(&m, dir, true)) {
+    if builder.build().is_ok_and(|m| crate::ignore::excludes(&m, path, is_dir)) {
         return None;
     }
     let nl = newline(text);
@@ -51,21 +51,23 @@ pub fn ensure_ignore_entry(text: &str, dir: &RelPath) -> Option<String> {
     if !out.is_empty() && !out.ends_with('\n') {
         out.push_str(nl);
     }
-    out.push_str(&format!("{}{nl}", ignore_entry(dir)));
+    out.push_str(&format!("{}{nl}", ignore_entry(path, is_dir)));
     Some(out)
 }
 
-/// The anchored gitignore entry `/<dir>/`, glob characters escaped. It
-/// ends with '/', so no space in it is trailing.
-pub fn ignore_entry(dir: &RelPath) -> String {
+/// The anchored gitignore entry `/<path>`, glob characters escaped. The
+/// entry of a directory ends with '/', so no space in it is trailing.
+pub fn ignore_entry(path: &RelPath, is_dir: bool) -> String {
     let mut entry = String::from("/");
-    for c in dir.as_str().chars() {
+    for c in path.as_str().chars() {
         if matches!(c, '\\' | '*' | '?' | '[') {
             entry.push('\\');
         }
         entry.push(c);
     }
-    entry.push('/');
+    if is_dir {
+        entry.push('/');
+    }
     entry
 }
 
@@ -300,9 +302,9 @@ mod tests {
 
     #[test]
     fn ignore_entry_appended_to_empty_and_unrelated() {
-        assert_eq!(ensure_ignore_entry("", &cache()).unwrap(), "/.rustowcache/\n");
+        assert_eq!(ensure_ignore_entry("", &cache(), true).unwrap(), "/.rustowcache/\n");
         assert_eq!(
-            ensure_ignore_entry("target/\n", &cache()).unwrap(),
+            ensure_ignore_entry("target/\n", &cache(), true).unwrap(),
             "target/\n/.rustowcache/\n"
         );
     }
@@ -310,7 +312,7 @@ mod tests {
     #[test]
     fn ignore_entry_handles_missing_final_newline() {
         assert_eq!(
-            ensure_ignore_entry("node_modules", &cache()).unwrap(),
+            ensure_ignore_entry("node_modules", &cache(), true).unwrap(),
             "node_modules\n/.rustowcache/\n"
         );
     }
@@ -318,7 +320,7 @@ mod tests {
     #[test]
     fn ignore_entry_keeps_crlf() {
         assert_eq!(
-            ensure_ignore_entry("a\r\nb\r\n", &cache()).unwrap(),
+            ensure_ignore_entry("a\r\nb\r\n", &cache(), true).unwrap(),
             "a\r\nb\r\n/.rustowcache/\r\n"
         );
     }
@@ -333,12 +335,12 @@ mod tests {
             ("v/#x/!y z", "/v/#x/!y z/\n"),
         ] {
             let dir = RelPath::parse(name).unwrap();
-            let out = ensure_ignore_entry("", &dir).unwrap();
+            let out = ensure_ignore_entry("", &dir, true).unwrap();
             assert_eq!(out, entry, "{name}");
-            assert_eq!(ensure_ignore_entry(&out, &dir), None, "{name}");
+            assert_eq!(ensure_ignore_entry(&out, &dir, true), None, "{name}");
         }
         // Unescaped, "[1]" is a character class that does not match "c[1]".
-        let out = ensure_ignore_entry("/c[1]/\n", &RelPath::parse("c[1]").unwrap()).unwrap();
+        let out = ensure_ignore_entry("/c[1]/\n", &RelPath::parse("c[1]").unwrap(), true).unwrap();
         assert_eq!(out, "/c[1]/\n/c\\[1]/\n");
     }
 
@@ -352,7 +354,7 @@ mod tests {
             ".rustow*/\n",
             "*\n",
         ] {
-            assert_eq!(ensure_ignore_entry(text, &cache()), None, "{text:?}");
+            assert_eq!(ensure_ignore_entry(text, &cache(), true), None, "{text:?}");
         }
     }
 
@@ -361,22 +363,25 @@ mod tests {
     #[test]
     fn lines_past_the_rule_limit_do_not_count() {
         let junk = "a/**/b*.y\n".repeat(crate::ignore::MAX_RULES);
-        assert!(ensure_ignore_entry(&format!("{junk}/.rustowcache/\n"), &cache()).is_some());
-        assert_eq!(ensure_ignore_entry(&format!("/.rustowcache/\n{junk}"), &cache()), None);
+        assert!(ensure_ignore_entry(&format!("{junk}/.rustowcache/\n"), &cache(), true).is_some());
+        assert_eq!(
+            ensure_ignore_entry(&format!("/.rustowcache/\n{junk}"), &cache(), true),
+            None
+        );
     }
 
     #[test]
     fn negation_is_repaired_once() {
-        let out = ensure_ignore_entry(".rustowcache/\n!.rustowcache/\n", &cache()).unwrap();
+        let out = ensure_ignore_entry(".rustowcache/\n!.rustowcache/\n", &cache(), true).unwrap();
         assert_eq!(out, ".rustowcache/\n!.rustowcache/\n/.rustowcache/\n");
-        assert_eq!(ensure_ignore_entry(&out, &cache()), None);
+        assert_eq!(ensure_ignore_entry(&out, &cache(), true), None);
     }
 
     #[test]
     fn child_negation_does_not_count_as_reinclusion() {
         // Git cannot re-include a child of an excluded directory.
         assert_eq!(
-            ensure_ignore_entry("/.rustowcache/\n!/.rustowcache/keep\n", &cache()),
+            ensure_ignore_entry("/.rustowcache/\n!/.rustowcache/keep\n", &cache(), true),
             None
         );
     }
@@ -532,7 +537,7 @@ mod tests {
     #[test]
     fn nested_custom_cache_dir() {
         let dir = RelPath::parse("var/cache").unwrap();
-        assert_eq!(ensure_ignore_entry("var/\n", &dir), None);
-        assert_eq!(ensure_ignore_entry("", &dir).unwrap(), "/var/cache/\n");
+        assert_eq!(ensure_ignore_entry("var/\n", &dir, true), None);
+        assert_eq!(ensure_ignore_entry("", &dir, true).unwrap(), "/var/cache/\n");
     }
 }

@@ -3,6 +3,9 @@
 # Private cache of rustow.
 /.rustowcache/
 
+# Values of one machine; they can be private.
+/rustow.local.toml
+
 # Editor backup files, also under rustowroot/.
 *.bak
 *~

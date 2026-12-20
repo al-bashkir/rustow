@@ -5,7 +5,7 @@ mod common;
 use common::*;
 use std::fs;
 
-const ENTRY: &str = "/.rustowcache/\n";
+const ENTRY: &str = "/.rustowcache/\n/rustow.local.toml\n";
 
 #[test]
 fn new_dir_gets_minimal_config_ignores_and_private_cache() {
@@ -59,10 +59,10 @@ fn ignore_without_final_newline_appended_safely() {
 #[test]
 fn equivalent_entries_kept_and_negation_repaired_once() {
     let fx = Fixture::new();
-    fx.write(".gitignore", ".rustowcache\n");
+    fx.write(".gitignore", ".rustowcache\n*.local.toml\n");
     fx.write(".rustowignore", ".rustowcache/\n!.rustowcache/\n");
     fx.ok(&["init"]);
-    assert_eq!(read(&fx.repo.join(".gitignore")), ".rustowcache\n");
+    assert_eq!(read(&fx.repo.join(".gitignore")), ".rustowcache\n*.local.toml\n");
     let repaired = read(&fx.repo.join(".rustowignore"));
     assert_eq!(repaired, format!(".rustowcache/\n!.rustowcache/\n{ENTRY}"));
     fx.ok(&["init"]);
@@ -257,8 +257,14 @@ fn custom_cache_dir_is_created_and_ignored() {
     let fx = Fixture::new();
     fx.write("rustow.toml", "version = 1\n[defaults]\ncache_dir = \"var/cache\"\n");
     fx.ok(&["init"]);
-    assert_eq!(read(&fx.repo.join(".gitignore")), "/.rustowcache/\n/var/cache/\n");
-    assert_eq!(read(&fx.repo.join(".rustowignore")), "/.rustowcache/\n/var/cache/\n");
+    assert_eq!(
+        read(&fx.repo.join(".gitignore")),
+        "/.rustowcache/\n/var/cache/\n/rustow.local.toml\n"
+    );
+    assert_eq!(
+        read(&fx.repo.join(".rustowignore")),
+        "/.rustowcache/\n/var/cache/\n/rustow.local.toml\n"
+    );
     assert_eq!(mode(&fx.repo.join("var/cache")), 0o700);
 }
 
@@ -271,7 +277,7 @@ fn cache_dir_with_glob_characters_is_escaped_once() {
         out.stdout.contains(r"/c\\[1]/"),
         "the output escapes the backslash: {out:?}"
     );
-    let want = "/.rustowcache/\n/c\\[1]/\n";
+    let want = "/.rustowcache/\n/c\\[1]/\n/rustow.local.toml\n";
     assert_eq!(read(&fx.repo.join(".gitignore")), want);
     assert_eq!(read(&fx.repo.join(".rustowignore")), want);
     fx.ok(&["init"]);
@@ -291,7 +297,10 @@ fn cache_dir_through_symlinked_home_or_repo_is_ignored() {
     );
     let out = fx.run_env(&["init"], &[("HOME", home_link.to_str().unwrap())]);
     assert_eq!(out.code, 0, "{out:?}");
-    assert_eq!(read(&fx.repo.join(".gitignore")), "/.rustowcache/\n/var/c/\n");
+    assert_eq!(
+        read(&fx.repo.join(".gitignore")),
+        "/.rustowcache/\n/var/c/\n/rustow.local.toml\n"
+    );
     assert_eq!(mode(&fx.repo.join("var/c")), 0o700);
 
     let fx = Fixture::new();
@@ -305,7 +314,10 @@ fn cache_dir_through_symlinked_home_or_repo_is_ignored() {
         ),
     );
     fx.ok(&["init"]);
-    assert_eq!(read(&fx.repo.join(".rustowignore")), "/.rustowcache/\n/var/c/\n");
+    assert_eq!(
+        read(&fx.repo.join(".rustowignore")),
+        "/.rustowcache/\n/var/c/\n/rustow.local.toml\n"
+    );
 }
 
 #[test]

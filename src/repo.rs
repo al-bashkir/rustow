@@ -2,7 +2,10 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::config::{CONFIG_FILE, Config, Local};
+use nix::fcntl::OFlag;
+
+use crate::config::edit::ensure_ignore_entry;
+use crate::config::{CONFIG_FILE, Config, LOCAL_FILE, Local, read_config_file};
 use crate::error::{Error, Result};
 use crate::fsops::{Dir, Walked};
 use crate::hash::Hash;
@@ -104,7 +107,9 @@ impl Context {
         let home = canonical_dir(&env.home, "HOME")?;
         let root = find_root(opts, env, &mut notices, false)?;
         check_root(&root)?;
-        let local = Local::load(&root)?.unwrap_or_default();
+        let local = Local::load(&root)?;
+        notices.extend(local.as_ref().and_then(|_| leak_notice(&root)));
+        let local = local.unwrap_or_default();
         let host = Host::current(local.class);
         let mut config = Config::load(&root)?;
         config.apply_host(&host, &local.vars);
@@ -305,6 +310,17 @@ fn moved_notices(state_dir: &Path, repo_id: &str) -> Vec<String> {
             format!("the state of a moved repository was found: {old}; run `rustow state adopt {old}` to take it over")
         })
         .collect()
+}
+
+/// A notice when Git would commit the local file, which can hold private
+/// values: `.gitignore` of the repository does not exclude it.
+fn leak_notice(root: &Path) -> Option<String> {
+    // Git does not read a `.gitignore` that is a symlink.
+    let text = read_config_file(&root.join(".gitignore"), OFlag::O_NOFOLLOW);
+    let text = text.ok().flatten().unwrap_or_default();
+    let local = RelPath::parse(LOCAL_FILE).ok()?;
+    ensure_ignore_entry(&text, &local, false)
+        .map(|_| format!("Git does not ignore {LOCAL_FILE}; run `rustow init` to add it to .gitignore"))
 }
 
 /// Notices about a private cache and a non-default root target.

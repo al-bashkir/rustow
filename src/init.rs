@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use nix::fcntl::OFlag;
 
 use crate::config::edit;
-use crate::config::{CONFIG_FILE, Config, edited_file, read_config_file};
+use crate::config::{CONFIG_FILE, Config, LOCAL_FILE, edited_file, read_config_file};
 use crate::error::{Error, IoContext, Result};
 use crate::fsops;
 use crate::ignore::{DEFAULT_CACHE_DIR, IGNORE_FILE};
@@ -52,6 +52,8 @@ fn plan(root: &Path, env: &Env, writes: &mut Writes, changes: &mut Vec<Change>) 
     let dirs = InternalDirs::resolve(root, &env.home, &config, env)?;
     let mut wanted = vec![RelPath::parse(DEFAULT_CACHE_DIR)?];
     wanted.extend(dirs.inside.iter().filter(|d| d.as_str() != DEFAULT_CACHE_DIR).cloned());
+    let mut wanted: Vec<(RelPath, bool)> = wanted.into_iter().map(|dir| (dir, true)).collect();
+    wanted.push((RelPath::parse(LOCAL_FILE)?, false));
     for name in [".gitignore", IGNORE_FILE] {
         init_ignore_file(root, name, &wanted, writes, changes)?;
     }
@@ -82,10 +84,12 @@ fn init_config(root: &Path, writes: &mut Writes, changes: &mut Vec<Change>) -> R
     Config::parse(&text)
 }
 
+/// Adds an entry to the ignore file `name` for each of `wanted` (a path,
+/// and whether it is a directory) that its rules do not exclude yet.
 fn init_ignore_file(
     root: &Path,
     name: &str,
-    dirs: &[RelPath],
+    wanted: &[(RelPath, bool)],
     writes: &mut Writes,
     changes: &mut Vec<Change>,
 ) -> Result<()> {
@@ -97,10 +101,10 @@ fn init_ignore_file(
     let existing = read_text(&path)?;
     let mut text = existing.as_ref().map(|(t, _)| t.clone()).unwrap_or_default();
     let mut added = Vec::new();
-    for dir in dirs {
-        if let Some(updated) = edit::ensure_ignore_entry(&text, dir) {
+    for (path, is_dir) in wanted {
+        if let Some(updated) = edit::ensure_ignore_entry(&text, path, *is_dir) {
             text = updated;
-            added.push(edit::ignore_entry(dir));
+            added.push(edit::ignore_entry(path, *is_dir));
         }
     }
     if added.is_empty() {
