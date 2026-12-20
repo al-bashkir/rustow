@@ -1,12 +1,13 @@
 //! Shell completion. The installed script calls the binary on each TAB
 //! with `RUSTOW_COMPLETE=<shell>` (clap_complete's dynamic engine). PATH
 //! arguments complete repository-relative paths one directory at a time,
-//! dotfiles included, ignored and reserved paths left out.
+//! dotfiles included, ignored and reserved paths left out. Only `import`
+//! completes files anywhere.
 
 use std::ffi::{OsStr, OsString};
 use std::fs::{DirEntry, ReadDir};
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use clap_complete::CompletionCandidate;
 use clap_complete::env::{Bash, Elvish, EnvCompleter, Fish, Powershell, Shells, Zsh};
@@ -89,6 +90,37 @@ pub fn plaintext(current: &OsStr) -> Vec<CompletionCandidate> {
 /// `.age` and `.gpg` files, for `enc edit`.
 pub fn encrypted(current: &OsStr) -> Vec<CompletionCandidate> {
     paths(current, is_encrypted)
+}
+
+/// The directories and regular files below any directory, for `import`.
+/// The directory stays as typed: `~/`, `./` or absolute.
+pub fn files(current: &OsStr) -> Vec<CompletionCandidate> {
+    let current = current.to_string_lossy();
+    let typed = &current[..current.rfind('/').map_or(0, |i| i + 1)];
+    let Some(entries) = typed_dir(typed).and_then(|dir| std::fs::read_dir(dir).ok()) else {
+        return Vec::new();
+    };
+    let mut out: Vec<String> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let shown = format!("{typed}{}", entry.file_name().to_str()?);
+            match entry.path().is_dir() {
+                true => Some(format!("{shown}/")),
+                false => entry.file_type().ok()?.is_file().then_some(shown),
+            }
+        })
+        .filter(|shown| shown.starts_with(current.as_ref()))
+        .collect();
+    out.sort();
+    out.into_iter().map(CompletionCandidate::new).collect()
+}
+
+/// The directory that `typed` names. The shell does not expand `~` before it asks.
+fn typed_dir(typed: &str) -> Option<PathBuf> {
+    match typed.strip_prefix("~/") {
+        Some(rest) => Some(Env::from_process().ok()?.home.join(rest)),
+        None => Some(Path::new(".").join(typed)),
+    }
 }
 
 fn is_encrypted(name: &str) -> bool {

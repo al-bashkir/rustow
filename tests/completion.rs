@@ -214,11 +214,33 @@ fn completions_print_a_script_that_calls_rustow() {
     }
 }
 
-/// The paths of `import` are files anywhere, not repository sources.
+/// The paths of `import` are files anywhere, not repository sources. They
+/// stay as typed, dotfiles show, and a symlink to a file does not.
 #[test]
-fn import_completes_files_of_the_working_directory() {
+fn import_completes_files_as_typed() {
     let mut fx = repo();
-    write_file(&fx.home_path("notes.txt"), "n\n");
+    for name in [".bashrc", ".config/app/x", "a b", "notes.txt"] {
+        write_file(&fx.home_path(name), "x\n");
+    }
+    std::os::unix::fs::symlink("notes.txt", fx.home_path(".linked")).unwrap();
+    std::os::unix::fs::symlink(".config", fx.home_path(".conf-link")).unwrap();
     fx.cwd = fx.home.clone();
-    assert_eq!(complete(&fx, &["import", "no"]), ["notes.txt"]);
+    let absolute = format!("{}/", fx.home.display());
+    for (typed, want) in [
+        ("no", &["notes.txt"][..]),
+        (".", &[".bashrc", ".conf-link/", ".config/"]),
+        (
+            "",
+            &[".bashrc", ".conf-link/", ".config/", "a b", "dotfiles/", "notes.txt"],
+        ),
+        ("~/.", &["~/.bashrc", "~/.conf-link/", "~/.config/"]),
+        ("~/n", &["~/notes.txt"]),
+        ("./.b", &["./.bashrc"]),
+        (".config/app/", &[".config/app/x"]),
+        ("missing/", &[]),
+    ] {
+        assert_eq!(complete(&fx, &["import", typed]), want, "{typed:?}");
+    }
+    let full = complete(&fx, &["import", &format!("{absolute}.b")]);
+    assert_eq!(full, [format!("{absolute}.bashrc")]);
 }

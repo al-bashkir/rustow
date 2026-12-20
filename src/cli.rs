@@ -413,7 +413,7 @@ pub struct ImportArgs {
     #[arg(long, group = "kind")]
     pub template: bool,
     /// Existing files, relative to the current directory
-    #[arg(value_name = "PATH", required = true, value_hint = clap::ValueHint::FilePath)]
+    #[arg(value_name = "PATH", required = true, add = ArgValueCompleter::new(crate::complete::files))]
     pub paths: Vec<PathBuf>,
 }
 
