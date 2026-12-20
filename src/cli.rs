@@ -409,6 +409,9 @@ pub struct ImportArgs {
     /// Keep each original in place as a copy (the default for system files)
     #[arg(long, group = "kind")]
     pub copy: bool,
+    /// Make a template (<name>.tmpl) that renders to the same file
+    #[arg(long, group = "kind")]
+    pub template: bool,
     /// Existing files, relative to the current directory
     #[arg(value_name = "PATH", required = true, value_hint = clap::ValueHint::FilePath)]
     pub paths: Vec<PathBuf>,

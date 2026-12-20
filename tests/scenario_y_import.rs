@@ -475,3 +475,131 @@ fn link_and_copy_exclude_each_other() {
     fx.write_home("x", "x\n");
     refused(&fx, &["--link", "--copy", "x"], 2, "cannot be used with");
 }
+
+#[test]
+fn a_template_replaces_the_original_with_a_link_to_the_render() {
+    let fx = repo("");
+    let original = fx.write_home(".gitconfig", "[user]\n");
+    let out = fx.ok(&["import", "--template", ".gitconfig"]);
+    assert!(
+        out.stdout
+            .contains("<- .gitconfig.tmpl (template+link): original replaced by a link"),
+        "{out:?}"
+    );
+    assert_eq!(read(&fx.repo.join(".gitconfig.tmpl")), "[user]\n");
+    assert!(is_symlink(&original));
+    assert_eq!(read(&original), "[user]\n");
+    fx.ok(&["status"]);
+}
+
+#[test]
+fn text_that_renders_differently_is_refused() {
+    let fx = repo("");
+    for text in [
+        "k3y {{ x }}\n",
+        "k3y {% if %}\n",
+        "k3y {# c #}\n",
+        "{%- meta.os == \"linux\" %}\nk3y\n",
+    ] {
+        fx.write_home("x", text);
+        let out = refused(&fx, &["--template", "x"], 2, "is not a template as it is");
+        assert!(!out.stderr.contains("k3y"), "{out:?}");
+    }
+    fs::write(fx.home_path("x"), b"\xff\n").unwrap();
+    refused(&fx, &["--template", "x"], 2, "is not a template as it is");
+}
+
+#[test]
+fn text_survives_byte_for_byte() {
+    for text in ["a\r\nb\r\n", "no newline", "", "\n\n  a \n\n"] {
+        let fx = repo("");
+        let original = fx.write_home("x", text);
+        fx.ok(&["import", "--template", "x"]);
+        assert!(is_symlink(&original), "{text:?}");
+        assert_eq!(read(&original), text);
+    }
+}
+
+#[test]
+fn an_executable_template_keeps_its_mode() {
+    let fx = repo("");
+    let original = fx.write_home("run", "#!/bin/sh\n");
+    set_mode(&original, 0o755);
+    let before = inode(&original);
+    let out = fx.ok(&["import", "--template", "run"]);
+    assert!(
+        out.stdout.contains("(template+copy): original left in place"),
+        "{out:?}"
+    );
+    let text = "{%- meta.mode = \"0755\" %}\n#!/bin/sh\n";
+    assert_eq!(read(&fx.repo.join("run.tmpl")), text);
+    assert_eq!((inode(&original), mode(&original)), (before, 0o755));
+    fx.ok(&["status"]);
+    // The next machine gets the mode too.
+    fs::remove_file(&original).unwrap();
+    fx.ok(&["apply"]);
+    assert_eq!((read(&original).as_str(), mode(&original)), ("#!/bin/sh\n", 0o755));
+}
+
+#[test]
+fn a_system_template_keeps_a_mode_other_than_0644() {
+    let fx = repo("");
+    let a = write_file(&fx.root_path("etc/a"), "a\n");
+    let b = write_file(&fx.root_path("etc/b"), "b\n");
+    set_mode(&a, 0o440);
+    set_mode(&b, 0o644);
+    let before = (inode(&a), inode(&b));
+    let out = fx.ok(&["import", "--template", a.to_str().unwrap(), b.to_str().unwrap()]);
+    let text = |name: &str| read(&fx.repo.join("rustowroot/etc").join(name));
+    assert_eq!(text("a.tmpl"), "{%- meta.mode = \"0440\" %}\na\n");
+    assert_eq!(text("b.tmpl"), "b\n");
+    assert_eq!((inode(&a), inode(&b)), before);
+    // An encrypted template has no meta block, so `enc` alone would break it.
+    assert!(out.stderr.contains("move meta.mode to [[template_rules]]"), "{out:?}");
+    fx.ok(&["status"]);
+}
+
+#[test]
+fn a_template_in_copy_mode_is_a_copy_with_its_mode() {
+    let fx = repo("[defaults]\nmode = \"copy\"\n");
+    let original = fx.write_home("x", "x\n");
+    set_mode(&original, 0o600);
+    let out = fx.ok(&["import", "--template", "x"]);
+    assert!(out.stdout.contains("(template+copy)"), "{out:?}");
+    assert_eq!(read(&fx.repo.join("x.tmpl")), "{%- meta.mode = \"0600\" %}\nx\n");
+    assert!(is_regular(&original));
+}
+
+#[test]
+fn a_template_rule_keeps_its_metadata() {
+    let fx = repo("[[template_rules]]\nsource = \"run.tmpl\"\nmode = \"0755\"\n");
+    set_mode(&fx.write_home("run", "#!/bin/sh\n"), 0o755);
+    fx.ok(&["import", "--template", "run"]);
+    assert_eq!(read(&fx.repo.join("run.tmpl")), "#!/bin/sh\n");
+    fx.ok(&["status"]);
+}
+
+#[test]
+fn an_edited_cache_entry_stays() {
+    let fx = repo("");
+    let original = fx.write_home("x", "x\n");
+    fx.ok(&["import", "--template", "x"]);
+    let cache = original.canonicalize().unwrap();
+    fs::write(&cache, "edited\n").unwrap();
+    fs::remove_file(&original).unwrap();
+    fs::write(&original, "x\n").unwrap();
+    let out = fx.run(&["import", "--template", "x"]);
+    assert_eq!(out.code, 3, "{out:?}");
+    assert!(out.stdout.contains("cache entry"), "{out:?}");
+    assert_eq!((read(&cache).as_str(), read(&original).as_str()), ("edited\n", "x\n"));
+}
+
+#[test]
+fn a_repeated_template_import_changes_nothing() {
+    let fx = repo("");
+    set_mode(&fx.write_home("run", "#!/bin/sh\n"), 0o755);
+    fx.write_home("x", "x\n");
+    fx.ok(&["import", "--template", "run", "x"]);
+    let out = fx.ok(&["import", "--template", "run", "x"]);
+    assert!(out.stdout.contains("0 changed, 2 unchanged"), "{out:?}");
+}

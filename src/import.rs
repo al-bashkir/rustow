@@ -5,13 +5,14 @@
 
 use std::ffi::OsStr;
 use std::fs;
+use std::io::Read;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use nix::unistd::geteuid;
 
 use crate::cli::ImportArgs;
-use crate::config::DefaultMode;
+use crate::config::{DefaultMode, Metadata};
 use crate::error::{Error, Result};
 use crate::execute::{Action, ItemReport};
 use crate::fsops::{self, FileMeta};
@@ -23,20 +24,27 @@ use crate::repo::{Context, Env};
 use crate::report::shown;
 use crate::source::{self, Discovery, Mode, Source};
 use crate::state::{Registration, State};
+use crate::template;
 
 const REPLACED: &str = "original replaced by a link";
 const IN_PLACE: &str = "original left in place";
+/// The start of the line that keeps the mode of an imported template.
+const MODE_LINE: &str = "{%- meta.mode = \"";
 
 /// What an import makes of the original.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Link,
     Copy,
+    Template,
 }
 
 /// The kind that the flags ask for, else the one that the scope and
 /// `defaults.mode` give. A system file is always a copy.
 fn kind(args: &ImportArgs, scope: Scope, default: DefaultMode) -> Result<Kind> {
+    if args.template {
+        return Ok(Kind::Template);
+    }
     match (args.link, args.copy, scope) {
         (true, _, Scope::Root) => Err(Error::Usage(
             "system files deploy only as copies; import them without --link".into(),
@@ -56,6 +64,9 @@ pub struct Import {
     pub source: Source,
     /// The original file.
     from: PathBuf,
+    /// The text of a new template; any other copy has the content of the original.
+    text: Option<String>,
+    /// Hash and length of the repository copy.
     hash: Hash,
     len: u64,
     /// Mode of the original.
@@ -84,6 +95,10 @@ pub fn check(ctx: &Context, env: &Env, state: &State, discovery: &Discovery, arg
             continue;
         }
         let kind = kind(args, scope, ctx.config.defaults.mode)?;
+        let rel = match kind {
+            Kind::Template => rel.with_file_name(&format!("{}{}", rel.file_name(), ctx.config.template_extension)),
+            _ => rel,
+        };
         let path = match scope {
             Scope::Home => rel,
             Scope::Root => RelPath::parse(ROOT_DIR)?.join(&rel),
@@ -155,8 +170,21 @@ fn imported(state: &State, dest: &Path) -> Option<ItemReport> {
 
 /// Checks the original `from` and the source `path` that it becomes.
 fn check_file(ctx: &Context, kind: Kind, scope: Scope, path: RelPath, from: PathBuf) -> Result<Import> {
-    let (hash, len, mode) = check_original(scope, &from)?;
-    let source = check_source(ctx, kind, scope, &path, &from)?;
+    let (mut hash, mut len, mode) = check_original(scope, &from)?;
+    let mut source = check_source(ctx, kind, scope, &path, &from)?;
+    let mut text = None;
+    if kind == Kind::Template {
+        let new = template_text(ctx, scope, &path, &fsops::read_file(&from)?, mode)?;
+        (hash, len) = (Hash::of(new.as_bytes()), new.len() as u64);
+        if new.starts_with(MODE_LINE) {
+            let meta = Metadata {
+                mode: Some(mode),
+                ..Metadata::default()
+            };
+            source.mode = Mode::TemplateCopy(None, meta);
+        }
+        text = Some(new);
+    }
     let copy = ctx.root.join(path.as_path());
     let exists = fsops::hash_file(&copy).is_ok_and(|(there, _)| there == hash);
     if !exists && fs::symlink_metadata(&copy).is_ok() {
@@ -167,11 +195,37 @@ fn check_file(ctx: &Context, kind: Kind, scope: Scope, path: RelPath, from: Path
     Ok(Import {
         source,
         from,
+        text,
         hash,
         len,
         mode,
         exists,
     })
+}
+
+/// The template text for a file with the content `bytes` and `mode`: the
+/// content, below a mode line when the deployed file would lose the mode.
+/// The text must render to exactly `bytes`.
+fn template_text(ctx: &Context, scope: Scope, path: &RelPath, bytes: &[u8], mode: u32) -> Result<String> {
+    let refused = |why: &str| {
+        Error::Usage(format!(
+            "'{path}' is not a template as it is: {why}; import it without --template, then edit it"
+        ))
+    };
+    let content = template::text(path.as_str(), bytes).map_err(|e| refused(&e))?;
+    let copy = scope == Scope::Root || ctx.config.defaults.mode == DefaultMode::Copy;
+    let loses_mode = mode & 0o111 != 0 || (copy && mode != 0o644);
+    // Metadata has one home: a [[template_rules]] entry that sets some wins.
+    let text = match loses_mode && ctx.config.template_meta(path).is_none() {
+        true => format!("{MODE_LINE}{mode:04o}\" %}}\n{content}"),
+        false => content.to_owned(),
+    };
+    let context = template::context(&ctx.config.vars, &ctx.home_target);
+    let rendered = template::render_plain(path.as_str(), &text, &context).map_err(|e| refused(&e))?;
+    match rendered.as_bytes() == bytes {
+        true => Ok(text),
+        false => Err(refused("the rendered text differs from the file")),
+    }
 }
 
 /// Hash, length and mode of the original: a regular file that rustow may replace.
@@ -275,7 +329,10 @@ fn write_copy(ctx: &Context, import: &Import) -> Result<()> {
             dir = dir.mkdir(OsStr::new(name), 0o755, me)?.0;
         }
     }
-    let (mut from, _) = fsops::open_regular(&import.from)?;
+    let mut from: Box<dyn Read> = match &import.text {
+        Some(text) => Box::new(text.as_bytes()),
+        None => Box::new(fsops::open_regular(&import.from)?.0),
+    };
     let meta = FileMeta {
         // The trust rule accepts no source that others can write.
         mode: Some(import.mode & 0o755),
@@ -317,9 +374,14 @@ pub fn notices(ctx: &Context, batch: &Batch) -> Vec<String> {
     });
     let private = batch.imports.iter().filter(|i| i.mode & 0o004 == 0).map(|i| {
         let path = shown(i.source.path.as_str());
+        // An encrypted template has no meta block: the mode needs another home first.
+        let first = match i.text.as_deref().is_some_and(|t| t.starts_with(MODE_LINE)) {
+            true => "move meta.mode to [[template_rules]], then ",
+            false => "",
+        };
         format!(
             "{path}: others cannot read the original, but the repository holds it as plaintext; \
-             run `rustow enc {path}` before you commit it"
+             {first}run `rustow enc {path}` before you commit it"
         )
     });
     copies.chain(private).collect()
@@ -380,6 +442,7 @@ mod tests {
         let args = |link, copy| ImportArgs {
             link,
             copy,
+            template: false,
             paths: Vec::new(),
         };
         for (link, copy, scope, default, want) in [
