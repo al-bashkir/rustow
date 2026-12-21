@@ -33,7 +33,7 @@ Not sure if rustow fits you? See the [comparison with Stow, chezmoi, dotter, yad
 ## Install
 
 ```sh
-brew install al-bashkir/tools/rustow
+brew install al-bashkir/tap/rustow
 ```
 
 This works on macOS (Apple silicon) and on Linux. For other ways, such as release archives or `cargo install`, see [Installation](docs/installation.md).
