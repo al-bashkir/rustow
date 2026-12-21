@@ -15,7 +15,9 @@ CI (`.github/workflows/ci.yml`) runs these on Linux and macOS with the newest st
 
 Format Markdown with `dprint fmt`. The configuration is in `dprint.json`. CI does not check it.
 
-To release, set `version` in `Cargo.toml`, commit, then push a tag `v<version>`. `.github/workflows/release.yml` runs CI, stops if the tag and the version differ, builds the binaries and publishes a GitHub release.
+Add each change that a user can see to `[Unreleased]` in `CHANGELOG.md`. Leave out tests, refactors and fixes to code that no release has.
+
+To release, set `version` in `Cargo.toml`. In `CHANGELOG.md`, move the `[Unreleased]` entries to a new section with the version and the date, and update the compare links at the end. Check the section against `git log` since the last tag. Commit, then push a tag `v<version>`. `.github/workflows/release.yml` runs CI, stops if the tag and the version differ, builds the binaries and publishes a GitHub release.
 
 ## Layout
 
