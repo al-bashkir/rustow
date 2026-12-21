@@ -133,7 +133,7 @@ Path arguments are repository-relative. They are never relative to the current d
 | 130  | A second SIGINT, SIGTERM or SIGHUP while rustow changes files. rustow exits at once. Also the first one at a question.                                                             |
 | 141  | The reader of the output closed the pipe, for example `rustow status \| head`.                                                                                                     |
 
-rustow catches SIGINT, SIGTERM and SIGHUP only while it changes files: in `apply`, `link`, `file apply`, `template apply`, `import`, `unlink` and `undeploy` after the plan, and in `enc edit`. The first signal stops the run between items (exit 4). A second signal exits at once with 130. At any other time, for example while rustow plans or in a command that only reads, a signal ends rustow with the default action of the signal. The shell then shows 128 plus the number of the signal: 130 for SIGINT, 129 for SIGHUP and 143 for SIGTERM.
+`apply`, `link`, `file apply`, `template apply`, `import`, `unlink` and `undeploy` catch SIGINT, SIGTERM and SIGHUP from the moment they take the lock, also while they plan. An `undeploy` that asks its question catches them only after the answer. The first signal stops the run between items (exit 4). A second signal exits at once with 130. `enc` and `enc edit` catch these signals too: see [encryption](encryption.md). At any other time, for example in a dry run or in a command that only reads, a signal ends rustow with the default action of the signal. The shell then shows 128 plus the number of the signal: 130 for SIGINT, 129 for SIGHUP and 143 for SIGTERM.
 
 ## import
 
