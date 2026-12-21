@@ -2,11 +2,11 @@
 
 Pick one way:
 
-| You have                                         | Use                                                           |
-| ------------------------------------------------ | ------------------------------------------------------------- |
-| macOS (Apple silicon) or Linux with Homebrew     | [Homebrew](#homebrew): `brew install al-bashkir/tools/rustow` |
-| Linux x86_64 or arm64, or macOS on Apple silicon | [A release archive](#download-a-release)                      |
-| Any other system, or macOS on Intel              | [Build from source](#build-and-install)                       |
+| You have                                         | Use                                                         |
+| ------------------------------------------------ | ----------------------------------------------------------- |
+| macOS (Apple silicon) or Linux with Homebrew     | [Homebrew](#homebrew): `brew install al-bashkir/tap/rustow` |
+| Linux x86_64 or arm64, or macOS on Apple silicon | [A release archive](#download-a-release)                    |
+| Any other system, or macOS on Intel              | [Build from source](#build-and-install)                     |
 
 Then [check the installation](#check-the-installation).
 
@@ -20,16 +20,16 @@ age needs no extra program. rustow includes it.
 
 ## Homebrew
 
-The [al-bashkir/tools](https://github.com/al-bashkir/homebrew-tools) tap has a formula for macOS on Apple silicon and for Linux on x86_64 and arm64:
+The [al-bashkir/tap](https://github.com/al-bashkir/homebrew-tap) tap has a formula for macOS on Apple silicon and for Linux on x86_64 and arm64:
 
 ```sh
-brew install al-bashkir/tools/rustow
+brew install al-bashkir/tap/rustow
 ```
 
 Or tap first, then install:
 
 ```sh
-brew tap al-bashkir/tools
+brew tap al-bashkir/tap
 brew install rustow
 ```
 
